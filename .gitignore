@@ -1,0 +1,14 @@
+/references/
+/tungsten-bot/
+/dist/
+**/build/
+**/.gradle/
+**/node_modules/
+**/__pycache__/
+**/run/
+**/logs/
+*.log
+.env
+.env.*
+.idea/
+.vscode/
