@@ -1,6 +1,6 @@
 # Rinko licensing
 
-Copyright (C) 2026 advitt (Codeberg: [advitt](https://codeberg.org/advitt), GitHub: [advitt2338](https://github.com/advitt2338))
+Copyright (C) 2026 advitt
 
 ## Rinko and Byakushiki-Avatar
 
@@ -28,19 +28,20 @@ adds the Minecraft bridge and external events support. The Windows patch
 changes Rintawa Core file handling. These changes are part of the Rinko
 integration by advitt, December 2026.
 
-- Rintawa Core https://github.com/martrtr/rintawa/tree/d3531b1
-- rtwKit https://github.com/martrtr/rtwKit/tree/ead34e6415ff8c3985233462a9f0ef26e89574b9
+* Rintawa Core https://github.com/martrtr/rintawa/tree/d3531b1
+* rtwKit https://github.com/martrtr/rtwKit/tree/ead34e6415ff8c3985233462a9f0ef26e89574b9
 
 The later-version option above does not extend to GPL-3.0-only components.
 
 ## External software
 
-- Gradle wrapper (Apache-2.0). See Rinko/gradle/wrapper/GRADLE-LICENSE.txt
-  and GRADLE-NOTICE.txt for the Gradle distribution terms and notices.
-- owo-lib (MIT) https://github.com/wisp-forest/owo-lib
-  The bundled library includes its license in LICENSE_owo-lib.
-- LuaJ, Endec and Jankson retain their respective MIT notices in
-  Byakushiki-Avatar/THIRD-PARTY-NOTICES.txt, also included in the Rinko JAR.
-- Byakushiki and Minecraft are separate required dependencies. Their source
-  and binaries are outside this source distribution. No rights to their
-  code or to external character models are granted by this notice.
+* Gradle wrapper (Apache-2.0). See Rinko/gradle/wrapper/GRADLE-LICENSE.txt
+and GRADLE-NOTICE.txt for the Gradle distribution terms and notices.
+* owo-lib (MIT) https://github.com/wisp-forest/owo-lib
+The bundled library includes its license in LICENSE\_owo-lib.
+* LuaJ, Endec and Jankson retain their respective MIT notices in
+Byakushiki-Avatar/THIRD-PARTY-NOTICES.txt, also included in the Rinko JAR.
+* Byakushiki and Minecraft are separate required dependencies. Their source
+and binaries are outside this source distribution. No rights to their
+code or to external character models are granted by this notice.
+
