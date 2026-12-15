@@ -1,6 +1,6 @@
 # Rinko licensing
 
-Copyright (C) 2026 advitt
+Copyright (C) 2026 advitt (Codeberg: [advitt](https://codeberg.org/advitt), GitHub: [advitt2338](https://github.com/advitt2338))
 
 ## Rinko and Byakushiki-Avatar
 
