@@ -1,0 +1,85 @@
+plugins {
+    id 'fabric-loom' version '1.15.5'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+sourceSets {
+    gametest {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
+}
+
+loom {
+    runs {
+        client {
+            environment = "client"
+        }
+        server {
+            environment = "server"
+        }
+        gametest {
+            server()
+            source sourceSets.gametest
+            runDir 'build/gametest-run'
+            vmArg '-Dfabric-api.gametest'
+            vmArg "-Dfabric-api.gametest.report-file=${layout.buildDirectory.get()}/gametest.xml"
+        }
+    }
+}
+
+repositories {
+    maven {
+        url = 'https://maven.wispforest.io/releases/'
+        content { includeGroup 'io.wispforest'; includeGroup 'io.wispforest.endec' }
+    }
+}
+
+ext.byakushikiFile = file(findProperty('byakushikiJar') ?: "../tungsten-bot/build/libs/tungsten-bot-${project.byakushiki_version}.jar")
+ext.owo_version = '0.12.15+1.21'
+
+dependencies {
+    implementation project(path: ':avatar', configuration: 'namedElements')
+    include project(':avatar')
+    include modImplementation("io.wispforest:owo-lib:${owo_version}")
+    include implementation('org.luaj:luaj-jse:3.0.1')
+    testImplementation 'junit:junit:4.13.2'
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+
+    if (!byakushikiFile.isFile()) {
+        throw new GradleException("Build Byakushiki first or pass -PbyakushikiJar=/path/to/base.jar")
+    }
+    modImplementation files(byakushikiFile)
+    // Loom strips the base mod's nested libraries from its development classpath.
+    runtimeOnly 'com.fasterxml.jackson.core:jackson-databind:2.17.2'
+}
+
+processResources {
+    from('../LICENSE')
+    from('../LICENSING.md')
+    from('../Byakushiki-Avatar/THIRD-PARTY-NOTICES.txt')
+    inputs.properties(version: project.version, byakushiki: project.byakushiki_version)
+
+    filesMatching("fabric.mod.json") {
+        expand version: project.version, byakushiki: project.byakushiki_version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = "UTF-8"
+    options.release = 21
+}

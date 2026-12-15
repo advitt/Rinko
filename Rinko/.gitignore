@@ -1,0 +1,26 @@
+# Gradle / Fabric Loom
+.gradle/
+build/
+out/
+
+# Dev runtime (worlds, logs, mods, crash-reports)
+run/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+bin/
+
+# Logs & OS junk
+*.log
+hs_err_pid*
+replay_pid*
+.DS_Store
+Thumbs.db
+desktop.ini

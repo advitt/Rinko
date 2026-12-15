@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.byakushiki.avatar.mixin.client",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["PetCameraMixin","PetHandMixin","PetHudMixin","BotModelMixin", "HeldItemMixin", "ArmorLayerMixin", "ElytraLayerMixin","PlayerEntityRendererMixin"],
+  "injectors": {"defaultRequire": 1}
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "license": "GPL-3.0-or-later",
+  "id": "byakushiki_avatar",
+  "version": "${version}",
+  "name": "Byakushiki Avatar",
+  "environment": "client",
+  "mixins": ["avatar.client.mixins.json"],
+  "depends": {
+    "tungstenbot": "^${byakushiki}",
+    "minecraft": "1.21.1",
+    "fabric-api": "*",
+    "owo": ">=0.12.15"
+  }
+}

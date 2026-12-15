@@ -1,0 +1,517 @@
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+
+mod actions;
+
+#[cfg(feature = "dev")]
+wit_bindgen::generate!({
+    path: "../references/rtwKit-dev/wit",
+    world: "task-runtime-plugin",
+});
+
+#[cfg(not(feature = "dev"))]
+wit_bindgen::generate!({
+    path: "../references/rtwKit/wit",
+    world: "task-runtime-plugin",
+});
+
+use rintawa::engine::{
+    host, http_request, registration, runtime_context, runtime_tasks, transport,
+};
+
+const POINT: &str = "rinko/minecraft/status/v1";
+const INBOX_POINT: &str = "rinko/minecraft/inbox/v1";
+const INBOX_CONTRACT: &str = "dev.rinko.minecraft.inbox";
+const CHAT_VIEW_POINT: &str = "rinko/minecraft/chat-view/v1";
+const MAX_BODY: u32 = 48 * 1024;
+
+#[derive(Default)]
+struct State {
+    declaration: Option<u64>,
+    inbox_declaration: Option<u64>,
+    chat_view_declaration: Option<u64>,
+    chat_views: Vec<ChatView>,
+    inbox: Option<CachedInbox>,
+    actions: actions::Actions,
+    pending: Vec<Probe>,
+}
+
+struct CachedInbox {
+    conversation: String,
+    payload: Vec<u8>,
+    expires: u64,
+}
+
+struct ChatView {
+    id: String,
+    selection: ChatSelection,
+    touched: u64,
+    focus: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Presence {
+    view: String,
+    selection: Option<ChatSelection>,
+    #[serde(default)]
+    focus: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ChatSelection {
+    conversation: String,
+    title: String,
+    character: String,
+}
+
+struct Probe {
+    query: u64,
+    request: u64,
+    kind: Kind,
+    status: Option<u16>,
+    body: Vec<u8>,
+    inbox_binding: Option<InboxBinding>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Check {
+    port: u16,
+    chat: Option<serde_json::Value>,
+    inbox: Option<String>,
+    tools: Option<serde_json::Value>,
+    inbox_binding: Option<InboxBinding>,
+    #[serde(default)]
+    clear_inbox: bool,
+    action_approval: Option<actions::Approval>,
+    #[serde(default)]
+    clear_actions: bool,
+    #[serde(default)]
+    active_chat: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InboxBinding {
+    conversation: String,
+    head: String,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Status,
+    Chat,
+    Inbox,
+    Tools,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Prompt {
+    id: String,
+    text: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Inbox {
+    messages: Vec<Prompt>,
+    #[cfg(feature = "dev")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gesture: Option<Gesture>,
+}
+
+#[cfg(feature = "dev")]
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Gesture {
+    id: String,
+    bot_id: String,
+    conversation_id: String,
+    kind: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    protocol_version: u32,
+    bots: Vec<Bot>,
+    #[serde(default)]
+    players: Vec<String>,
+    #[serde(default)]
+    control_enabled: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Bot {
+    id: String,
+    name: String,
+    #[serde(rename = "boundConversation", default, skip_serializing_if = "Option::is_none")]
+    bound_conversation: Option<String>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+struct Bridge;
+
+impl exports::rintawa::engine::guest::Guest for Bridge {
+    fn register() {
+        registration::define_contract(INBOX_CONTRACT, 1, registration::ResolutionPolicy::Single)
+            .expect("Minecraft inbox contract");
+        registration::provide_contract(INBOX_CONTRACT, 1, &[]).expect("Minecraft inbox provider");
+        actions::register();
+    }
+
+    fn start() {
+        runtime_tasks::spawn_periodic(20).expect("background-task permission");
+    }
+
+    fn stop() {
+        STATE.with_borrow_mut(|state| {
+            for probe in state.pending.drain(..) {
+                let _ = http_request::close(probe.request);
+            }
+            state.actions.stop();
+            *state = State::default();
+        });
+    }
+}
+
+impl exports::rintawa::engine::task_handler::Guest for Bridge {
+    fn on_task(_: u64) {
+        let Ok(context) = runtime_context::current() else {
+            return;
+        };
+        STATE.with_borrow_mut(|state| {
+            let inbox = &mut state.inbox;
+            state.pending.retain_mut(|probe| probe.poll(inbox));
+            state.serve_inbox();
+            state.serve_chat_views();
+            state.actions.tick();
+            if state.declaration.is_none() {
+                state.declaration = transport::declare_polled(POINT).ok();
+            }
+            let Some(declaration) = state.declaration else {
+                return;
+            };
+            for _ in 0..4 {
+                let Ok(Some(query)) = transport::next_query(declaration) else {
+                    break;
+                };
+                if query.caller.instance_id != context.principal.instance_id
+                    || query.caller.component_id != "panel"
+                {
+                    let _ = transport::reply_query(query.handle, None);
+                    continue;
+                }
+                if let Err(reason) = state.begin(query.handle, &query.payload) {
+                    reply(query.handle, Err(reason));
+                }
+            }
+        });
+    }
+}
+
+impl State {
+    fn serve_chat_views(&mut self) {
+        if self.chat_view_declaration.is_none() {
+            self.chat_view_declaration = transport::declare_polled(CHAT_VIEW_POINT).ok();
+        }
+        let Some(declaration) = self.chat_view_declaration else {
+            return;
+        };
+        let Ok(now) = host::monotonic_millis() else {
+            return;
+        };
+        self.chat_views
+            .retain(|view| now.saturating_sub(view.touched) < 90_000);
+        for _ in 0..4 {
+            let Ok(Some(query)) = transport::next_query(declaration) else {
+                break;
+            };
+            if !chat_ui(&query.caller) || query.payload.len() > 4096 {
+                let _ = transport::reply_query(query.handle, None);
+                continue;
+            }
+            let Ok(presence) = serde_json::from_slice::<Presence>(&query.payload) else {
+                reply(query.handle, Err("invalid-chat-view"));
+                continue;
+            };
+            if presence.view.len() != 36
+                || presence.selection.as_ref().is_some_and(|selection| {
+                    selection.conversation.len() != 36
+                        || selection.title.len() > 256
+                        || selection.character.len() > 1024
+                })
+            {
+                reply(query.handle, Err("invalid-chat-view"));
+                continue;
+            }
+            let index = self
+                .chat_views
+                .iter()
+                .position(|view| view.id == presence.view);
+            let previous = index.map(|index| self.chat_views.remove(index));
+            if let Some(selection) = presence.selection {
+                if self.chat_views.len() >= 16 {
+                    self.chat_views.remove(0);
+                }
+                let focus = if presence.focus {
+                    Some(now)
+                } else {
+                    previous.and_then(|view| view.focus)
+                };
+                self.chat_views.push(ChatView {
+                    id: presence.view,
+                    selection,
+                    touched: now,
+                    focus,
+                });
+            }
+            reply(query.handle, Ok(serde_json::json!({"registered": true})));
+        }
+    }
+
+    fn active_chat(&self) -> Result<serde_json::Value, &'static str> {
+        let Some(first) = self.chat_views.first() else {
+            return Err("no-open-chat");
+        };
+        let selected = if self
+            .chat_views
+            .iter()
+            .all(|view| view.selection.conversation == first.selection.conversation)
+        {
+            first
+        } else {
+            self.chat_views
+                .iter()
+                .filter_map(|view| view.focus.map(|focus| (focus, view)))
+                .max_by_key(|(focus, _)| *focus)
+                .map(|(_, view)| view)
+                .ok_or("multiple-open-chats")?
+        };
+        Ok(serde_json::json!({"chat": selected.selection}))
+    }
+
+    fn serve_inbox(&mut self) {
+        if self.inbox_declaration.is_none() {
+            self.inbox_declaration = transport::declare_polled(INBOX_POINT).ok();
+        }
+        let Some(declaration) = self.inbox_declaration else {
+            return;
+        };
+        for _ in 0..4 {
+            let Ok(Some(query)) = transport::next_query(declaration) else {
+                break;
+            };
+            let payload = if chat_ui(&query.caller) {
+                self.inbox
+                    .as_ref()
+                    .filter(|inbox| {
+                        query.payload == inbox.conversation.as_bytes()
+                            && host::monotonic_millis().is_ok_and(|now| now < inbox.expires)
+                    })
+                    .map(|inbox| inbox.payload.as_slice())
+            } else {
+                None
+            };
+            let _ = transport::reply_query(query.handle, payload);
+        }
+    }
+
+    fn begin(&mut self, query: u64, payload: &[u8]) -> Result<(), &'static str> {
+        let check: Check = serde_json::from_slice(payload).map_err(|_| "invalid-port")?;
+        if check.port == 0 {
+            return Err("invalid-port");
+        }
+        if check.active_chat {
+            reply(query, self.active_chat());
+            return Ok(());
+        }
+        if check.action_approval.is_some() || check.clear_actions {
+            reply(
+                query,
+                self.actions.update(check.port, check.action_approval),
+            );
+            return Ok(());
+        }
+        if check.clear_inbox {
+            self.inbox = None;
+            for probe in &mut self.pending {
+                probe.inbox_binding = None;
+            }
+            reply(query, Ok(serde_json::json!({"cleared": true})));
+            return Ok(());
+        }
+        if self.pending.len() >= 8 {
+            return Err("busy");
+        }
+        if check.inbox_binding.as_ref().is_some_and(|binding| {
+            check.inbox.is_none() || binding.conversation.len() != 36 || binding.head.len() > 36
+        }) {
+            return Err("invalid-inbox-binding");
+        }
+        let (kind, path, body) = match (check.chat, check.inbox, check.tools) {
+            (Some(chat), None, None) => (Kind::Chat, "chat", chat.to_string().into_bytes()),
+            (None, Some(player), None) => (
+                Kind::Inbox,
+                "inbox",
+                serde_json::json!({ "player": player })
+                    .to_string()
+                    .into_bytes(),
+            ),
+            (None, None, Some(tools)) if tools.is_object() => {
+                (Kind::Tools, "tools", tools.to_string().into_bytes())
+            }
+            (None, None, None) => (Kind::Status, "status", vec![]),
+            _ => return Err("invalid-request"),
+        };
+        if body.len() > 48 * 1024 {
+            return Err("message-too-large");
+        }
+        let (method, headers) = if matches!(kind, Kind::Status) {
+            ("GET", vec![])
+        } else {
+            (
+                "POST",
+                vec![
+                    http_request::Header {
+                        name: "content-type".into(),
+                        value: "application/json".into(),
+                    },
+                    http_request::Header {
+                        name: "x-rinko-bridge".into(),
+                        value: "1".into(),
+                    },
+                ],
+            )
+        };
+        let request = http_request::start_with_timeout(
+            &http_request::Request {
+                method: method.into(),
+                url: format!("http://127.0.0.1:{}/v1/{path}", check.port),
+                headers,
+                body,
+                max_response_bytes: MAX_BODY,
+            },
+            2500,
+        )
+        .map_err(http_error)?;
+        self.pending.push(Probe {
+            query,
+            request,
+            kind,
+            status: None,
+            body: Vec::new(),
+            inbox_binding: check.inbox_binding,
+        });
+        Ok(())
+    }
+}
+
+impl Probe {
+    fn poll(&mut self, cache: &mut Option<CachedInbox>) -> bool {
+        let result = match http_request::poll(self.request, MAX_BODY) {
+            Ok(http_request::Event::Pending) => return true,
+            Ok(http_request::Event::Response(head)) => {
+                self.status = Some(head.status);
+                return true;
+            }
+            Ok(http_request::Event::Data(bytes)) => {
+                self.body.extend(bytes);
+                return true;
+            }
+            Ok(http_request::Event::Completed) => self.decode(),
+            Ok(http_request::Event::Failed(error)) | Err(error) => Err(http_error(error)),
+        };
+        let _ = http_request::close(self.request);
+        if let Some(binding) = self.inbox_binding.take() {
+            *cache = result.as_ref().ok().and_then(|value| {
+                let messages = value["messages"].as_array()?;
+                let after = messages
+                    .iter()
+                    .position(|item| item["id"].as_str() == Some(&binding.head))
+                    .map_or(0, |position| position + 1);
+                Some(CachedInbox {
+                    conversation: binding.conversation,
+                    payload: serde_json::to_vec(
+                        &serde_json::json!({ "messages": &messages[after..] }),
+                    )
+                    .ok()?,
+                    expires: host::monotonic_millis().ok()?.saturating_add(90_000),
+                })
+            });
+        }
+        reply(self.query, result);
+        false
+    }
+
+    fn decode(&self) -> Result<serde_json::Value, &'static str> {
+        if self.status == Some(503) {
+            return Err("unreachable");
+        }
+        if matches!(self.kind, Kind::Chat) && self.status == Some(409) {
+            return Err("player-offline");
+        }
+        if self.status != Some(200) {
+            return Err("unexpected-http-status");
+        }
+        if matches!(self.kind, Kind::Tools) {
+            return serde_json::from_slice(&self.body).map_err(|_| "invalid-response");
+        }
+        if matches!(self.kind, Kind::Inbox) {
+            let inbox: Inbox =
+                serde_json::from_slice(&self.body).map_err(|_| "invalid-response")?;
+            let mut response = serde_json::to_value(inbox).map_err(|_| "invalid-response")?;
+            #[cfg(feature = "dev")]
+            if let Some(gesture) = response.get_mut("gesture") {
+                // Template slots become unique instance IDs when Core creates a World.
+                let context = runtime_context::current().map_err(|_| "missing-runtime-context")?;
+                gesture["source"] = serde_json::Value::String(context.principal.instance_id);
+            }
+            return Ok(response);
+        }
+        if matches!(self.kind, Kind::Chat) {
+            let body: serde_json::Value =
+                serde_json::from_slice(&self.body).map_err(|_| "invalid-response")?;
+            return if body.get("delivered").and_then(serde_json::Value::as_bool) == Some(true) {
+                Ok(serde_json::json!({ "delivered": true }))
+            } else {
+                Err("invalid-response")
+            };
+        }
+        let status: Status = serde_json::from_slice(&self.body).map_err(|_| "invalid-response")?;
+        if status.protocol_version != 1 {
+            return Err("unsupported-version");
+        }
+        Ok(serde_json::json!({ "status": status }))
+    }
+}
+
+fn chat_ui(caller: &runtime_context::Principal) -> bool {
+    caller.component_id == "ui"
+        && runtime_context::selected_providers("rintawa.chat", 1)
+            .is_ok_and(|chat| chat.len() == 1 && chat[0].instance_id == caller.instance_id)
+}
+
+fn http_error(error: http_request::Error) -> &'static str {
+    match error {
+        http_request::Error::PermissionDenied | http_request::Error::ForbiddenDestination => {
+            "permission-required"
+        }
+        http_request::Error::ResponseTooLarge => "invalid-response",
+        _ => "unreachable",
+    }
+}
+
+fn reply(query: u64, result: Result<serde_json::Value, &'static str>) {
+    let value = match result {
+        Ok(value) => value,
+        Err(error) => serde_json::json!({ "error": error }),
+    };
+    let _ = transport::reply_query(query, Some(value.to_string().as_bytes()));
+}
+
+export!(Bridge);

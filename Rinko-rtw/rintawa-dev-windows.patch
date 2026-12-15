@@ -1,0 +1,209 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index b8c2ba8..8dd5a11 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2939,6 +2939,7 @@ version = "0.0.1"
+ dependencies = [
+  "anyhow",
+  "rintawa-sdk",
++ "rintawa-windows-file-lock",
+  "rintawa-world",
+  "rusqlite",
+  "same-file",
+@@ -2948,6 +2949,13 @@ dependencies = [
+  "thiserror 2.0.20",
+ ]
+ 
++[[package]]
++name = "rintawa-windows-file-lock"
++version = "0.0.1"
++dependencies = [
++ "windows-sys 0.61.2",
++]
++
+ [[package]]
+ name = "rintawa-world"
+ version = "0.0.1"
+diff --git a/crates/host/src/templates/publication.rs b/crates/host/src/templates/publication.rs
+index ea9e0db..cb6765b 100644
+--- a/crates/host/src/templates/publication.rs
++++ b/crates/host/src/templates/publication.rs
+@@ -187,7 +187,7 @@ impl HostHome {
+             )
+         });
+         drop(storage); // Close/checkpoint SQLite before moving its containing directory.
+-        File::open(&database)?.sync_all()?;
++        OpenOptions::new().write(true).open(&database)?.sync_all()?;
+         sync_directory(stage.path())?;
+         let _coordination = coordination(self)?;
+         let destination = self.worlds_directory.join(world.to_string());
+@@ -199,18 +199,32 @@ impl HostHome {
+             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+             Err(error) => return Err(error.into()),
+         }
++        // The coordination lock still excludes stage recovery and artifact
++        // deletion. Close the per-stage file before moving its directory:
++        // Windows cannot rename a directory containing an open handle.
++        let Stage {
++            directory,
++            _ownership,
++        } = stage;
++        drop(_ownership);
+         #[cfg(target_os = "linux")]
+         {
+             use rustix::fs::{CWD, RenameFlags, renameat_with};
+-            match renameat_with(CWD, stage.path(), CWD, &destination, RenameFlags::NOREPLACE) {
++            match renameat_with(
++                CWD,
++                directory.path(),
++                CWD,
++                &destination,
++                RenameFlags::NOREPLACE,
++            ) {
+                 Ok(()) => {}
+                 Err(rustix::io::Errno::EXIST) => return Err(HostError::WorldIdCollision),
+                 Err(error) => return Err(std::io::Error::from(error).into()),
+             }
+         }
+         #[cfg(not(target_os = "linux"))]
+-        fs::rename(stage.path(), destination)?;
+-        let _ = stage.directory.keep();
++        fs::rename(directory.path(), destination)?;
++        let _ = directory.keep();
+         // Failure here is an unknown publication outcome. Never delete a published World.
+         sync_directory(&self.worlds_directory)?;
+         Ok(crate::CreatedTemplateWorld {
+diff --git a/crates/storage/Cargo.toml b/crates/storage/Cargo.toml
+index a5aab6d..7a17d86 100644
+--- a/crates/storage/Cargo.toml
++++ b/crates/storage/Cargo.toml
+@@ -19,6 +19,9 @@ thiserror.workspace = true
+ rintawa-sdk = { path = "../sdk" }
+ rintawa-world = { path = "../world" }
+ 
++[target.'cfg(windows)'.dependencies]
++rintawa-windows-file-lock = { path = "../windows-file-lock" }
++
+ [dev-dependencies]
+ anyhow.workspace = true
+ tempfile.workspace = true
+diff --git a/crates/storage/src/sqlite/mod.rs b/crates/storage/src/sqlite/mod.rs
+index 814da28..174c8b9 100644
+--- a/crates/storage/src/sqlite/mod.rs
++++ b/crates/storage/src/sqlite/mod.rs
+@@ -16,8 +16,10 @@ mod portable_tests;
+ #[cfg(test)]
+ mod tests;
+ 
++#[cfg(not(windows))]
++use std::fs::TryLockError;
+ use std::{
+-    fs::{self, File, OpenOptions, TryLockError},
++    fs::{self, File, OpenOptions},
+     ops::Deref,
+     path::{Path, PathBuf},
+     sync::{Arc, Mutex, MutexGuard, Weak},
+@@ -520,6 +522,7 @@ impl SqliteWorldStorage {
+     }
+ }
+ 
++#[cfg(not(windows))]
+ fn lock_writer(file: &File, path: &Path) -> StorageResult<()> {
+     match file.try_lock() {
+         Ok(()) => verify_owned_path(file, path),
+@@ -528,6 +531,15 @@ fn lock_writer(file: &File, path: &Path) -> StorageResult<()> {
+     }
+ }
+ 
++#[cfg(windows)]
++fn lock_writer(file: &File, path: &Path) -> StorageResult<()> {
++    match rintawa_windows_file_lock::try_lock_writer(file) {
++        Ok(true) => verify_owned_path(file, path),
++        Ok(false) => Err(StorageError::WriterBusy(path.to_path_buf())),
++        Err(error) => Err(error.into()),
++    }
++}
++
+ // A descriptor opened before delete/recreate can lock the unlinked old inode.
+ // Validate after locking; supported deleters then cannot replace this same file
+ // while ownership is held. Compare file identities, not canonical path strings,
+diff --git a/crates/windows-file-lock/Cargo.toml b/crates/windows-file-lock/Cargo.toml
+new file mode 100644
+index 0000000..bc4946b
+--- /dev/null
++++ b/crates/windows-file-lock/Cargo.toml
+@@ -0,0 +1,12 @@
++[package]
++name = "rintawa-windows-file-lock"
++version.workspace = true
++edition.workspace = true
++license.workspace = true
++repository.workspace = true
++authors.workspace = true
++rust-version.workspace = true
++publish = false
++
++[target.'cfg(windows)'.dependencies]
++windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+diff --git a/crates/windows-file-lock/src/lib.rs b/crates/windows-file-lock/src/lib.rs
+new file mode 100644
+index 0000000..c68e4c5
+--- /dev/null
++++ b/crates/windows-file-lock/src/lib.rs
+@@ -0,0 +1,56 @@
++//! Win32 byte-range locking for SQLite writer ownership.
++#![cfg(windows)]
++#![deny(unsafe_op_in_unsafe_fn)]
++
++use std::{fs::File, io, os::windows::io::AsRawHandle};
++use windows_sys::Win32::{
++    Foundation::{ERROR_IO_PENDING, ERROR_LOCK_VIOLATION},
++    Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx},
++    System::IO::{GetOverlappedResult, OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0},
++};
++
++/// Locks a reserved byte beyond SQLite's maximum database size until `file` closes.
++/// Returns false when another writer owns the same file (including through a hard link).
++pub fn try_lock_writer(file: &File) -> io::Result<bool> {
++    // Win32 locks are mandatory. SQLite reads and locks its own bytes via
++    // independent handles, so the reservation must not overlap those bytes.
++    let mut region = OVERLAPPED {
++        Anonymous: OVERLAPPED_0 {
++            Anonymous: OVERLAPPED_0_0 {
++                Offset: 0,
++                OffsetHigh: 1 << 30,
++            },
++        },
++        ..Default::default()
++    };
++    let handle = file.as_raw_handle();
++    // SAFETY: the File owns a live handle and region remains valid through
++    // the call and, in the overlapped case, until completion below.
++    let locked = unsafe {
++        LockFileEx(
++            handle,
++            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
++            0,
++            1,
++            0,
++            &mut region,
++        )
++    };
++    if locked != 0 {
++        return Ok(true);
++    }
++    let mut error = io::Error::last_os_error();
++    if error.raw_os_error() == Some(ERROR_IO_PENDING as i32) {
++        let mut bytes = 0;
++        // SAFETY: this waits for the pending request before region goes out of scope.
++        let completed = unsafe { GetOverlappedResult(handle, &region, &mut bytes, 1) };
++        if completed != 0 {
++            return Ok(true);
++        }
++        error = io::Error::last_os_error();
++    }
++    if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) {
++        return Ok(false);
++    }
++    Err(error)
++}

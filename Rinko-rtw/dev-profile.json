@@ -1,0 +1,16 @@
+{
+  "profileId": "f265ec5f-b026-48c6-b85d-b9ac75826179",
+  "stockProfileId": "12c0a39c-7cba-4b90-bcbf-ceb446ac0788",
+  "bindings": [
+    {
+      "key": "minecraft-read",
+      "operations": ["inspect", "status"],
+      "effect": "read"
+    },
+    {
+      "key": "minecraft-effect",
+      "operations": ["apply", "cancel"],
+      "effect": "effect"
+    }
+  ]
+}

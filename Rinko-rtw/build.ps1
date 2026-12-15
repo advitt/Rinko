@@ -1,0 +1,50 @@
+param([switch]$Dev)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$kitName = if ($Dev) { 'rtwKit-dev' } else { 'rtwKit' }
+$kit = Join-Path $PSScriptRoot "..\references\$kitName"
+$features = if ($Dev) { @('--features', 'dev') } else { @() }
+$output = if ($Dev) { 'build/dev' } else { 'build' }
+$define = if ($Dev) { 'true' } else { 'false' }
+[string[]]$inject = if ($Dev) { '--inject:./dev-inbox.ts' }
+if (!$Dev) { & (Join-Path $PSScriptRoot 'prepare-rtwkit.ps1') }
+Push-Location $PSScriptRoot
+try {
+    cargo +1.99.1 build --locked --release --target wasm32-unknown-unknown @features
+    if ($LASTEXITCODE) { throw 'WASM build failed' }
+    Push-Location $kit
+    try {
+        cargo +1.99.1 build --locked -p rtwkit-componentize
+        if ($LASTEXITCODE) { throw 'Component encoder build failed' }
+    } finally {
+        Pop-Location
+    }
+    npx.cmd --yes esbuild@0.25.12 panel.ts --bundle --format=esm `
+        "--define:RINTAWA_DEV=$define" "--alias:@rintawa/bridge=../references/$kitName/web/bridge/src/index.ts" `
+        "--alias:@rintawa/domain=../references/$kitName/web/domain/src/index.ts" "--outfile=$output/main.js" @inject
+    if ($LASTEXITCODE) { throw 'Panel build failed' }
+    & "$kit\target\debug\rtwkit-componentize.exe" `
+        target/wasm32-unknown-unknown/release/rintawa_minecraft.wasm "$output/backend.wasm"
+    if ($LASTEXITCODE) { throw 'WASM component encoding failed' }
+    python pack.py $output
+    if ($LASTEXITCODE) { throw 'RTW packaging failed' }
+    if ($Dev) {
+        python prepare-dev-policy.py
+        if ($LASTEXITCODE) { throw 'Dev policy preparation failed' }
+        python build-block-catalog.py
+        if ($LASTEXITCODE) { throw 'Minecraft block catalog build failed' }
+        cargo +1.99.1 build --locked --release --target wasm32-unknown-unknown `
+            --manifest-path "$output/policy-src/Cargo.toml" -p rintawa-narrative-policy
+        if ($LASTEXITCODE) { throw 'Dev policy build failed' }
+        & "$kit\target\debug\rtwkit-componentize.exe" `
+            "$output/policy-src/target/wasm32-unknown-unknown/release/rintawa_narrative_policy.wasm" "$output/policy.wasm"
+        if ($LASTEXITCODE) { throw 'Dev policy encoding failed' }
+        node "$kit/node_modules/vite/bin/vite.js" build --config dev-chat.vite.mjs
+        if ($LASTEXITCODE) { throw 'Dev Chat UI build failed' }
+        python build-dev-template.py
+        if ($LASTEXITCODE) { throw 'Dev template packaging failed' }
+    }
+} finally {
+    Pop-Location
+}

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Minecraft</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 15px/1.5 system-ui, sans-serif;
+      color: var(--text, #eee);
+      background: var(--background, #121212);
+    }
+    body { margin: 0; }
+    main { box-sizing: border-box; max-width: 44rem; margin: auto; padding: clamp(1rem, 5vw, 2rem); }
+    .setup { padding: clamp(1rem, 4vw, 1.6rem); border: 1px solid var(--border, #333); border-radius: 1rem; background: var(--surface, #202020); }
+    .tag { margin: 0; color: var(--muted, #aaa); font-size: .75rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
+    h1 { margin: .2rem 0 .5rem; font-size: 1.9rem; line-height: 1.2; }
+    h2 { font-size: 1rem; margin: 0 0 .5rem; }
+    p { margin: .5rem 0; }
+    .description, #connection-detail { color: var(--muted, #aaa); }
+    .connection { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-top: 1.2rem; }
+    #status { margin: 0; font-weight: 600; }
+    #status[data-connected] { color: var(--accent, #c5dcff); }
+    button, input, select { min-width: 0; font: inherit; box-sizing: border-box; }
+    button {
+      padding: .55rem .95rem; border: 1px solid transparent; border-radius: .6rem;
+      background: var(--accent, #c5dcff); color: var(--on-accent, #111); font-weight: 650; cursor: pointer;
+    }
+    button.secondary { background: var(--raised, #292929); color: var(--text, #eee); border-color: var(--border, #333); }
+    button:disabled { cursor: default; opacity: .55; }
+    #errors { margin-top: .9rem; padding: .7rem .8rem; border-left: 3px solid var(--error, #ff8d8d); color: var(--error, #ff8d8d); white-space: pre-line; overflow-wrap: anywhere; }
+    details, #activity { margin-top: 1.1rem; }
+    summary { width: fit-content; color: var(--muted, #aaa); cursor: pointer; }
+    .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .7rem; margin-top: .6rem; }
+    label { display: grid; gap: .2rem; font-size: .85rem; }
+    input, select { width: 100%; padding: .45rem .55rem; color: inherit; background: var(--raised, #292929); border: 1px solid var(--border, #333); border-radius: .45rem; }
+    #operations { margin: 0; padding: 0; list-style: none; }
+    #operations li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .6rem 0; border-bottom: 1px solid var(--border, #333); }
+    code { padding: .1rem .25rem; border-radius: .25rem; background: var(--raised, #292929); }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="setup" aria-labelledby="title">
+      <p class="tag">Rintawa · Minecraft</p>
+      <h1 id="title">Персонаж в игре</h1>
+      <p class="description">Открой чат с персонажем и запусти подключение. В Minecraft пиши <code>/rin</code>, чтобы поговорить или дать задание боту.</p>
+      <div class="connection">
+        <button id="toggle" type="button" disabled>Запустить</button>
+        <p id="status" role="status">Подключение к Rintawa…</p>
+      </div>
+      <p id="connection-detail" hidden></p>
+      <div id="errors" role="alert" hidden></div>
+    </section>
+
+    <section id="activity" aria-labelledby="activity-title" hidden>
+      <h2 id="activity-title">Действия бота</h2>
+      <ul id="operations"></ul>
+    </section>
+
+    <details id="settings">
+      <summary>Настройки подключения</summary>
+      <div class="fields">
+        <label>Диалог <select id="conversation"><option value="">Открытый чат</option></select></label>
+        <label>Ник игрока <input id="player" list="players" maxlength="16" pattern="[A-Za-z0-9_]{1,16}" placeholder="Автоматически"></label>
+        <datalist id="players"></datalist>
+        <label>Бот <select id="bots"><option value="">Автоматически</option></select></label>
+        <label id="reactions-setting" hidden style="grid-column:1/-1"><input id="reactions" type="checkbox" style="width:auto"> Реагировать на поглаживания без /rin (запрос к ИИ, не чаще раза в 20 секунд)</label>
+        <label id="executor-setting" hidden>Исполнитель Rintawa <select id="executor"><option value="">Только переписка</option></select></label>
+        <label style="grid-column:1/-1;display:block"><input id="remember" type="checkbox" style="width:auto"> Запомнить этого бота и диалог для текущего мира Minecraft</label>
+        <small style="grid-column:1/-1">В одиночной игре бот появится на последнем месте. Новая привязка заменяет прежнюю. Отключить в игре — /rin-unbind.</small>
+        <label>Локальный порт <input id="port" type="number" min="1" max="65535" value="8767" required></label>
+      </div>
+    </details>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

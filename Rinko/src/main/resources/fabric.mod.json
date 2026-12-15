@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "license": "GPL-3.0-or-later",
+  "id": "rinko",
+  "version": "${version}",
+  "name": "Rinko",
+  "description": "Rintawa integration for Byakushiki.",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "dev.rinko.RintawaBridge"
+    ],
+    "client": [
+      "dev.rinko.client.RinkoClient",
+      "dev.rinko.chat.ChatHud"
+    ]
+  },
+  "mixins": [
+    {
+      "config": "rinko.chat.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "tungstenbot": "^${byakushiki}",
+    "fabricloader": ">=0.16.7",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabric-api": "*",
+    "owo": ">=0.12.15"
+  }
+}

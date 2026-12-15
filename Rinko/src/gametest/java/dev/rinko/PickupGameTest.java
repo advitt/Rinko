@@ -1,0 +1,660 @@
+package dev.rinko;
+
+import com.google.gson.JsonObject;
+import com.google.gson.Gson;
+import dev.tungstenbot.api.BotJob;
+import dev.tungstenbot.api.BotCompanion;
+import dev.tungstenbot.api.BotInteractions;
+import net.minecraft.util.Arm;
+import dev.tungstenbot.bot.BotManager;
+import dev.tungstenbot.bot.CompanionMode;
+import net.minecraft.world.event.GameEvent;
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.Block;
+import net.minecraft.block.enums.DoubleBlockHalf;
+import net.minecraft.block.enums.BlockHalf;
+import net.minecraft.state.property.Properties;
+import net.minecraft.util.math.Direction;
+import net.minecraft.item.ItemStack;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.item.Items;
+import net.minecraft.test.GameTest;
+import net.minecraft.test.TestContext;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
+
+import java.util.UUID;
+
+public class PickupGameTest implements FabricGameTest {
+    private static String uniqueName() {
+        return "Test" + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    private static void floor(TestContext test) {
+        for (int x = 0; x < 8; x++)
+            for (int z = 0; z < 6; z++) test.setBlockState(x, 0, z, Blocks.STONE);
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "handContact", tickLimit = 90)
+    public void handContact(TestContext test) {
+        floor(test);
+        var world = test.getWorld();
+        String name = uniqueName(), leader = uniqueName();
+        var start = test.getAbsolute(new Vec3d(3.5, 1, 3.5));
+        var player = BotManager.spawnBot(world.getServer(), world, start, 0, 0, leader).bot();
+        var bot = BotManager.spawnBot(world.getServer(), world, start.add(-2.5,0,0), 0, 0, name).bot();
+        var companion = bot.companion();
+        var job = BotJob.follow(leader);
+        var contact = new BotCompanion.Grip[1];
+        test.runAtTick(4, () -> {
+            test.assertTrue(companion.startHoldingHands(player, Arm.RIGHT)==null, "contact without follow");
+            job.start(bot, ignored -> {});
+        });
+        test.runAtTick(6, () -> {
+            test.assertTrue(companion.mode()==CompanionMode.FOLLOW && companion.isFollowing(player), "wrong leader");
+            var first = companion.startHoldingHands(player, Arm.RIGHT);
+            test.assertTrue(first!=null, "could not start contact");
+            contact[0] = companion.startHoldingHands(player, Arm.RIGHT);
+            first.close();
+            test.assertTrue(companion.isHoldingHands(player), "old release cancelled new contact");
+        });
+        test.runAtTick(43, () -> {
+            test.assertTrue(contact[0].active() && bot.distanceTo(player)<1.25, "failed to approach "+bot.distanceTo(player));
+            contact[0].close();
+            test.assertTrue(!companion.isHoldingHands(player) && job.active(), "release stopped follow");
+            var next = companion.startHoldingHands(player, Arm.RIGHT);
+            test.assertTrue(next!=null, "failed to resume contact");
+            job.cancel();
+            test.assertTrue(!next.active(), "cancel left stale contact");
+            player.setStackInHand(net.minecraft.util.Hand.MAIN_HAND, new ItemStack(Items.APPLE, 2));
+            var gift = new ItemStack(Items.APPLE);
+            test.assertTrue(BotInteractions.receiveGift(bot, player, gift, BotInteractions.GiftCost.ALWAYS)
+                    == BotInteractions.GiftResult.ACCEPTED, "gift rejected");
+            test.assertTrue(player.getMainHandStack().getCount()==1 && bot.getInventory().count(Items.APPLE)==1,
+                    "gift did not transfer exactly one item");
+            BotManager.despawnBot(name);
+            BotManager.despawnBot(leader);
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "contactLimits", tickLimit = 40)
+    public void contactLimits(TestContext test) {
+        floor(test);
+        var world = test.getWorld();
+        String name = uniqueName(), leader = uniqueName();
+        var start = test.getAbsolute(new Vec3d(1.5, 1, 2.5));
+        var player = BotManager.spawnBot(world.getServer(), world, start, 0, 0, leader).bot();
+        var bot = BotManager.spawnBot(world.getServer(), world, start.add(1,0,0), 0, 0, name).bot();
+        var job = BotJob.accompany(leader, CompanionMode.SIDE);
+        var contact = new BotCompanion.Grip[1];
+        test.runAtTick(4, () -> {
+            player.setStackInHand(net.minecraft.util.Hand.MAIN_HAND, new ItemStack(Items.APPLE, 2));
+            for (int i=0; i<bot.getInventory().main.size(); i++)
+                bot.getInventory().setStack(i, new ItemStack(Items.STONE, 64));
+            var gift = new ItemStack(Items.APPLE);
+            test.assertTrue(BotInteractions.receiveGift(bot, player, gift, BotInteractions.GiftCost.ALWAYS)
+                    == BotInteractions.GiftResult.FULL, "full inventory accepted gift");
+            test.assertTrue(player.getMainHandStack().getCount()==2, "lost rejected gift");
+            bot.getInventory().clear();
+            player.getAbilities().creativeMode = true;
+            test.assertTrue(BotInteractions.receiveGift(bot, player, gift, BotInteractions.GiftCost.EXCEPT_CREATIVE)
+                    == BotInteractions.GiftResult.ACCEPTED, "creative gift rejected");
+            test.assertTrue(player.getMainHandStack().getCount()==2 && bot.getInventory().count(Items.APPLE)==1,
+                    "wrong creative gift cost");
+            job.start(bot, ignored -> {});
+        });
+        test.runAtTick(6, () -> {
+            contact[0] = bot.companion().startHoldingHands(player, Arm.LEFT);
+            test.assertTrue(contact[0]!=null, "side mode rejected contact");
+            player.refreshPositionAndAngles(start.x+6, start.y, start.z, 0, 0);
+        });
+        test.runAtTick(9, () -> {
+            boolean released = !contact[0].active() && job.active();
+            job.cancel();
+            BotManager.despawnBot(name);
+            BotManager.despawnBot(leader);
+            test.assertTrue(released, "distance should only release hands");
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "formation", tickLimit = 200)
+    public void formation(TestContext test) {
+        floor(test);
+        var world = test.getWorld();
+        String name = uniqueName(), leader = uniqueName();
+        var start = test.getAbsolute(new Vec3d(3.5, 1, 4.5));
+        var target = BotManager.spawnBot(world.getServer(), world, start, 0, 0, leader).bot();
+        var bot = BotManager.spawnBot(world.getServer(), world, start.add(1,0,-3), 0, 0, name).bot();
+        var side = BotJob.accompany(leader, CompanionMode.SIDE);
+        var companion = BotJob.accompany(leader, CompanionMode.COMPANION);
+        var wait = BotJob.accompany("", CompanionMode.WAIT);
+        var held = new Vec3d[1];
+        test.runAtTick(5, () -> side.start(bot, ignored -> {}));
+        test.runAtTick(55, () -> {
+            var gap = bot.getPos().subtract(start);
+            test.assertTrue(side.active() && gap.x > 1.15 && Math.abs(gap.z) < 0.65, "side " + gap);
+            side.cancel();
+            companion.start(bot, ignored -> {});
+        });
+        test.runAtTick(95, () -> {
+            var gap = bot.getPos().subtract(start);
+            test.assertTrue(companion.active() && gap.x > 1.1 && gap.z < -0.65, "companion " + gap);
+            companion.cancel();
+            wait.start(bot, ignored -> {});
+            held[0] = bot.getPos();
+        });
+        test.runAtTick(105, () -> world.emitGameEvent(null, GameEvent.EXPLODE, bot.getPos().add(4,1,0)));
+        test.runAtTick(128, () -> {
+            boolean watching = bot.attention().engaged() && Math.abs(bot.getYaw()+90) < 8;
+            boolean still = bot.getPos().distanceTo(held[0]) < 0.12 && target.getPos().distanceTo(start) < 0.05;
+            wait.cancel();
+            BotManager.despawnBot(name);
+            BotManager.despawnBot(leader);
+            test.assertTrue(still && watching, "wait yaw=" + bot.getYaw() + " drift=" + bot.getPos().distanceTo(held[0]));
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "keepPace", tickLimit = 160)
+    public void keepPace(TestContext test) {
+        // The default empty structure ends at x=7. Clear its barrier across the extended lane.
+        for (int x = 0; x < 20; x++)
+            for (int z = 0; z < 7; z++) {
+                test.setBlockState(x,0,z,Blocks.STONE);
+                for (int y = 1; y <= 3; y++) test.setBlockState(x,y,z,Blocks.AIR);
+            }
+        var world = test.getWorld();
+        String name = uniqueName(), leader = uniqueName();
+        var start = test.getAbsolute(new Vec3d(2.5,1,3.5));
+        // GameTest only ticks entities in the template chunks. The sprint lane extends past them.
+        var forced = new java.util.HashSet<net.minecraft.util.math.ChunkPos>();
+        for (int x : new int[]{0, 10, 19}) for (int z : new int[]{0, 6}) {
+            var chunk = new net.minecraft.util.math.ChunkPos(test.getAbsolutePos(new BlockPos(x, 1, z)));
+            if (world.setChunkForced(chunk.x,chunk.z,true)) forced.add(chunk);
+        }
+        var target = BotManager.spawnBot(world.getServer(),world,start,-90,0,leader).bot();
+        var bot = BotManager.spawnBot(world.getServer(),world,start.add(0,0,1.8),-90,0,name).bot();
+        var job = BotJob.accompany(leader,CompanionMode.SIDE);
+        test.runAtTick(4, () -> job.start(bot, ignored -> {}));
+        test.runAtEveryTick(() -> {
+            long tick = test.getTick();
+            if (tick >= 12 && tick < 66) {
+                target.getInputController().setForward(true);
+                target.getInputController().setSprint(tick >= 47);
+                if (tick % 6 == 0) System.out.println("Pace tick=" + tick + " leader=" + target.getPos().subtract(start)
+                        + " bot=" + bot.getPos().subtract(start) + " sprint=" + target.isSprinting() + " yaw=" + target.getYaw());
+            }
+        });
+        var lag = new double[1];
+        test.runAtTick(66, () -> {
+            lag[0] = target.getX() - bot.getX();
+            target.getInputController().clearMovement();
+        });
+        test.runAtTick(105, () -> {
+            var gap = bot.getPos().subtract(target.getPos());
+            double travel = target.getX() - start.x;
+            job.cancel();
+            BotManager.despawnBot(name);
+            BotManager.despawnBot(leader);
+            for (var chunk : forced) world.setChunkForced(chunk.x,chunk.z,false);
+            System.out.println("Side walk: distance=" + travel + " lag=" + lag[0] + " stopped gap=" + gap);
+            test.assertTrue(travel > 10 && Math.abs(lag[0]) < 1.8 && Math.abs(gap.x) < 0.75
+                    && gap.z > 1.25 && gap.z < 2.25, "travel " + travel + " lag " + lag[0] + " gap " + gap);
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "wander", tickLimit = 235)
+    public void wander(TestContext test) {
+        floor(test);
+        var world = test.getWorld();
+        String name = uniqueName();
+        var start = test.getAbsolute(new Vec3d(3.5,1,2.5));
+        var bot = BotManager.spawnBot(world.getServer(), world, start, 0, 0, name).bot();
+        var job = BotJob.accompany("", CompanionMode.WANDER);
+        var max = new double[1];
+        test.runAtTick(5, () -> job.start(bot, ignored -> {}));
+        test.runAtEveryTick(() -> max[0] = Math.max(max[0], bot.getPos().distanceTo(start)));
+        test.runAtTick(190, () -> {
+            job.cancel();
+            BotManager.despawnBot(name);
+            test.assertTrue(max[0] > 0.8 && max[0] < 4.1 && bot.getY() == start.y, "wander max=" + max[0]);
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "offsetRoom", tickLimit = 200)
+    public void offsetRoomDoor(TestContext test) {
+        roomDoor(test, new Vec3d(1.5,1,1.5), new Vec3d(6,1,1.5), CompanionMode.COMPANION, false);
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "openRoom", tickLimit = 200)
+    public void openRoomDoor(TestContext test) {
+        roomDoor(test, new Vec3d(1.5,1,5.3), new Vec3d(5.8,1,2.4), CompanionMode.SIDE, true);
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "nearRoom", tickLimit = 200)
+    public void nearRoomDoor(TestContext test) {
+        roomDoor(test, new Vec3d(2.68,1,3.55), new Vec3d(5,1,3.5), CompanionMode.FOLLOW, false);
+    }
+
+    private void roomDoor(TestContext test, Vec3d from, Vec3d to, CompanionMode mode, boolean open) {
+        floor(test);
+        var world = test.getWorld();
+        for (int z=0;z<8;z++) for (int y=1;y<=3;y++)
+            if (z!=3 || y==3) test.setBlockState(3,y,z,Blocks.STONE);
+        var door = test.getAbsolutePos(new BlockPos(3,1,3));
+        var state = Blocks.SPRUCE_DOOR.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.WEST)
+                .with(Properties.OPEN,open).with(Properties.DOOR_HINGE, net.minecraft.block.enums.DoorHinge.RIGHT);
+        world.setBlockState(door,state,Block.FORCE_STATE | Block.NOTIFY_LISTENERS);
+        world.setBlockState(door.up(),state.with(Properties.DOUBLE_BLOCK_HALF,DoubleBlockHalf.UPPER));
+        String name = uniqueName(), leader = uniqueName();
+        var bot = BotManager.spawnBot(world.getServer(),world,test.getAbsolute(from),-90,0,name).bot();
+        var player = BotManager.spawnBot(world.getServer(),world,test.getAbsolute(to),-90,0,leader).bot();
+        var job = BotJob.accompany(leader,mode);
+        test.runAtTick(4, () -> job.start(bot, ignored -> {}));
+        test.runAtTick(175, () -> {
+            String detail = mode + " " + bot.getPos().subtract(Vec3d.ofBottomCenter(door)) + " " + BotJob.status(bot);
+            job.cancel();
+            BotManager.despawnBot(name);
+            BotManager.despawnBot(leader);
+            test.assertTrue(bot.getX() >= door.getX()+1.29, "stranded at " + detail);
+            test.assertTrue(player.getPos().distanceTo(test.getAbsolute(to)) < 0.1, "pushed player " + detail);
+            test.assertTrue(world.getBlockState(door).isOf(Blocks.SPRUCE_DOOR), "broke door " + detail);
+            if (mode != CompanionMode.FOLLOW) test.assertTrue(world.getBlockState(door).get(Properties.OPEN)==open,"changed door " + detail);
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "closeBehind", tickLimit = 245)
+    public void closeBehind(TestContext test) {
+        floor(test);
+        var world = test.getWorld();
+        for (int x = 0; x < 8; x++)
+            for (int y = 1; y <= 3; y++)
+                for (int z : new int[]{1,3}) test.setBlockState(x,y,z,Blocks.STONE);
+        var door = test.getAbsolutePos(new BlockPos(2,1,2));
+        var state = Blocks.OAK_DOOR.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.EAST);
+        world.setBlockState(door, state, Block.FORCE_STATE | Block.NOTIFY_LISTENERS);
+        world.setBlockState(door.up(), state.with(Properties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER));
+        var gate = Blocks.OAK_FENCE_GATE.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.EAST);
+        world.setBlockState(door.east(),gate);
+        world.setBlockState(door.east(2),gate.with(Properties.OPEN,true));
+        String name = uniqueName(), leader = uniqueName();
+        var start = test.getAbsolute(new Vec3d(1.5,1,2.5));
+        var bot = BotManager.spawnBot(world.getServer(),world,start,-90,0,name).bot();
+        BotManager.spawnBot(world.getServer(),world,start.add(6,0,0),-90,0,leader);
+        var job = BotJob.accompany(leader, CompanionMode.COMPANION);
+        test.runAtTick(4, () -> job.start(bot, ignored -> {}));
+        test.runAtTick(200, () -> {
+            job.cancel();
+            BotManager.despawnBot(name);
+            BotManager.despawnBot(leader);
+            test.assertTrue(bot.getX()-start.x > 3, "did not cross " + bot.getPos().subtract(start));
+            test.assertTrue(!world.getBlockState(door).get(Properties.OPEN), "door left open");
+            test.assertTrue(!world.getBlockState(door.east()).get(Properties.OPEN), "gate left open");
+            test.assertTrue(world.getBlockState(door.east(2)).get(Properties.OPEN), "pre-opened gate closed");
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "discard")
+    public void discard(TestContext test) {
+        floor(test);
+        var world = test.getWorld();
+        String name = uniqueName();
+        var bot = BotManager.spawnBot(world.getServer(), world, test.getAbsolute(new Vec3d(2.5, 1, 2.5)), -90, 0, name).bot();
+        test.runAtTick(10, () -> {
+            var inventory = bot.getInventory();
+            inventory.selectedSlot = 3;
+            inventory.setStack(3, new ItemStack(Items.DIRT, 5));
+            inventory.setStack(12, new ItemStack(Items.DIRT, 8));
+            var tools = new RintawaTools();
+            for (int slot : new int[]{-1, 12}) {
+                var args = new JsonObject();
+                args.addProperty("botId", bot.getUuid().toString());
+                args.addProperty("operationId", UUID.randomUUID().toString());
+                args.addProperty("item", "minecraft:stone");
+                args.addProperty("count", 1);
+                var request = new JsonObject();
+                request.addProperty("name", "drop_item");
+                request.add("arguments", args);
+                test.assertTrue(tools.handle(request, true).toString().contains("not-enough-items"), "Wrong item accepted");
+                args.addProperty("item", "minecraft:dirt");
+                var response = tools.handle(request, true);
+                tools.handle(request, true);
+                int index = slot == -1 ? 3 : slot;
+                test.assertTrue(inventory.getStack(index).getCount() == (slot == -1 ? 4 : 7), response.toString());
+                args.addProperty("operationId", UUID.randomUUID().toString());
+                args.addProperty("count", 0);
+                response = tools.handle(request, true);
+                test.assertTrue(inventory.getStack(index).isEmpty() && inventory.selectedSlot == 3, response.toString());
+            }
+            int dropped = world.getEntitiesByClass(ItemEntity.class, bot.getBoundingBox().expand(5),
+                    it -> it.getStack().isOf(Items.DIRT)).stream().mapToInt(it -> it.getStack().getCount()).sum();
+            test.assertTrue(dropped == 13, "Ground count " + dropped);
+            BotManager.despawnBot(name);
+            test.complete();
+        });
+    }
+
+    private static void pool(TestContext test) {
+        floor(test);
+        for (int x = 0; x < 8; x++)
+            for (int z = 0; z < 6; z++)
+                for (int y = 1; y <= 4; y++)
+                    test.setBlockState(x, y, z, x == 0 || x == 7 || z == 0 || z == 5 ? Blocks.STONE : Blocks.WATER);
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "shallowBank", tickLimit = 360)
+    public void shallowBank(TestContext test) {
+        bank(test, 0, false);
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "highBank", tickLimit = 360)
+    public void highBank(TestContext test) {
+        bank(test, 1, false);
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "sideBank", tickLimit = 360)
+    public void sideBank(TestContext test) {
+        bank(test, 1, true);
+    }
+
+    private void bank(TestContext test, int rise, boolean blocked) {
+        var world = test.getWorld();
+        int top = 4 + rise;
+        for (int x = 0; x <= 10; x++)
+            for (int z = 0; z <= 7; z++)
+                for (int y = 0; y <= top + 3; y++) {
+                    if (y > top) test.setBlockState(x, y, z, Blocks.AIR);
+                    else if (x >= 6 || y == 0 || z == 0 || z == 7 || x == 0 || rise == 0 && x >= 4 && y < 4)
+                        test.setBlockState(x, y, z, Blocks.STONE);
+                    else if (y <= 4) test.setBlockState(x, y, z, Blocks.WATER);
+                }
+        if (blocked) {
+            for (int z = 2; z <= 4; z++)
+                for (int y = top + 1; y <= top + 2; y++) test.setBlockState(6, y, z, Blocks.STONE);
+        }
+        String name = uniqueName(), leader = uniqueName();
+        var start = test.getAbsolute(new Vec3d(1.5, 3.8, 3.5));
+        var bot = BotManager.spawnBot(world.getServer(), world, start, -90, 0, name).bot();
+        var target = BotManager.spawnBot(world.getServer(), world,
+                test.getAbsolute(new Vec3d(8.5, top + 1, 3.5)), 0, 0, leader).bot();
+        var job = BotJob.follow(leader);
+        test.runAtTick(3, () -> test.assertTrue(job.start(bot, ignored -> {}), "Follow failed"));
+        test.runAtTick(310, () -> {
+            var delta = bot.getPos().subtract(start);
+            double gap = target.distanceTo(bot);
+            boolean dry = !bot.isTouchingWater() && bot.isOnGround() && !bot.getInputController().isForward();
+            boolean intact = !blocked || test.getBlockState(new BlockPos(6, top + 1, 3)).isOf(Blocks.STONE);
+            String debug = " target " + target.getPos().subtract(start) + " " + BotJob.status(bot);
+            job.cancel();
+            BotManager.despawnBot(name);
+            BotManager.despawnBot(leader);
+            test.assertTrue(dry && intact && delta.x >= 4.5 && gap > 0.8 && gap <= 3,
+                    "Bank delta " + delta + " gap " + gap + " dry " + dry + " intact " + intact + debug);
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "waterFollow", tickLimit = 760)
+    public void followAcrossWater(TestContext test) {
+        // Long, deep lane. A few swim ticks followed by spinning in place must fail.
+        // The lane extends beyond the empty test template's ticking chunks.
+        var world = test.getWorld();
+        var loaded = new java.util.HashSet<net.minecraft.util.math.ChunkPos>();
+        for (int z = 0; z < 32; z++) {
+            var chunk = new net.minecraft.util.math.ChunkPos(test.getAbsolutePos(new BlockPos(3, 1, z)));
+            if (world.setChunkForced(chunk.x, chunk.z, true)) loaded.add(chunk);
+        }
+        for (int z = 0; z < 32; z++)
+            for (int x = 0; x < 7; x++)
+                for (int y = 0; y <= 6; y++)
+                    test.setBlockState(x, y, z, y == 0 || x == 0 || x == 6 || z == 0 || z == 31 ? Blocks.STONE : Blocks.WATER);
+        String name = uniqueName(), leader = uniqueName();
+        var start = test.getAbsolute(new Vec3d(3.5, 5.8, 2.5));
+        var bot = BotManager.spawnBot(world.getServer(), world, start, 90, 0, name).bot();
+        var target = BotManager.spawnBot(world.getServer(), world, start.add(0, 0, 26), 0, 0, leader).bot();
+        target.getInputController().setJump(true);
+        var job = BotJob.follow(leader);
+        test.runAtTick(2, () -> test.assertTrue(job.start(bot, ignored -> {}), "Follow failed"));
+        int[] swimming = {0}, turns = {0}, dives = {0};
+        boolean[] submerged = {false};
+        for (int i = 3; i < 350; i++) test.runAtTick(i, () -> {
+            if (bot.isSwimming() && bot.isSprinting() && bot.isTouchingWater()) swimming[0]++;
+            if (bot.getZ() < start.z + 22) {
+                if (bot.getRotationVec(1).z < -0.1) turns[0]++;
+                if (bot.isSubmergedInWater() && !submerged[0]) dives[0]++;
+                submerged[0] = bot.isSubmergedInWater();
+            }
+        });
+        test.runAtTick(350, () -> {
+            var delta = bot.getPos().subtract(start);
+            double gap = target.distanceTo(bot);
+            boolean moving = bot.getInputController().isForward();
+            String debug = " collision " + bot.horizontalCollision + " pitch " + bot.getPitch() + " air " + bot.getAir()
+                    + " moving " + moving + " " + BotJob.status(bot);
+            String report = "Swim " + swimming[0] + " backwards " + turns[0] + " dives " + dives[0] + " gap " + gap + " movement " + delta;
+            System.out.println("Follow across water: " + report);
+            if (swimming[0] < 50 || turns[0] >= 8 || dives[0] > 2 || gap >= 3.5 || delta.z > 25 || moving) {
+                job.cancel();
+                BotManager.despawnBot(name);
+                BotManager.despawnBot(leader);
+                loaded.forEach(chunk -> world.setChunkForced(chunk.x, chunk.z, false));
+                test.assertTrue(false, report + debug);
+                return;
+            }
+            // After waiting, turn around and follow again with a depleted air supply.
+            target.refreshPositionAndAngles(start.x, start.y, start.z, 0, 0);
+            bot.setAir(35);
+        });
+        test.runAtTick(700, () -> {
+            double gap = target.distanceTo(bot);
+            boolean resting = !bot.getInputController().isForward() && bot.getAir() > 200 && bot.getHealth() >= 19
+                    && bot.getZ() > start.z + 1;
+            System.out.println("Return swim: gap " + gap + " air " + bot.getAir());
+            job.cancel();
+            BotManager.despawnBot(name);
+            BotManager.despawnBot(leader);
+            loaded.forEach(chunk -> world.setChunkForced(chunk.x, chunk.z, false));
+            test.assertTrue(resting && gap < 3.5 && gap > 0.8, "Return gap " + gap + " air " + bot.getAir());
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "swim")
+    public void swim(TestContext test) {
+        pool(test);
+        var world = test.getWorld();
+        String name = uniqueName();
+        var start = test.getAbsolute(new Vec3d(1.5, 3.8, 2.5));
+        var bot = BotManager.spawnBot(world.getServer(), world, start, -90, 0, name).bot();
+        test.runAtTick(1, () -> {
+            bot.getInputController().setForward(true);
+            bot.getInputController().setJump(true);
+        });
+        test.runAtTick(20, () -> {
+            boolean ok = bot.isSwimming() && bot.isSprinting() && bot.getX() > start.x + 0.8;
+            if (!ok) BotManager.despawnBot(name);
+            test.assertTrue(ok,
+                    "Swimming " + bot.isSwimming() + " sprint " + bot.isSprinting() + " delta " + bot.getPos().subtract(start));
+            bot.getInputController().clearMovement();
+        });
+        test.runAtTick(25, () -> {
+            test.assertTrue(!bot.isSprinting() && !bot.isSwimming(), "Still swimming");
+            BotManager.despawnBot(name);
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "bring", tickLimit = 800)
+    public void bring(TestContext test) {
+        floor(test);
+        var world = test.getWorld();
+        String name = uniqueName(), recipient = uniqueName();
+        var start = test.getAbsolute(new Vec3d(1.5, 1, 2.5));
+        var bot = BotManager.spawnBot(world.getServer(), world, start, 90, 0, name).bot();
+        var player = BotManager.spawnBot(world.getServer(), world, start.add(5, 0, 0), 0, 0, recipient).bot();
+        var loose = test.spawnItem(Items.DIRT, new Vec3d(3.5, 1.1, 2.5));
+        loose.getStack().setCount(3);
+        loose.setVelocity(Vec3d.ZERO);
+        loose.resetPickupDelay();
+        var job = BotJob.bring(player, Items.DIRT, 1);
+        test.runAtTick(15, () -> test.assertTrue(job.start(bot, ignored -> {}), "Bring failed"));
+        test.runAtTick(600, () -> {
+            int left = bot.getInventory().count(Items.DIRT);
+            int received = player.getInventory().count(Items.DIRT);
+            String status = BotJob.status(bot);
+            BotManager.despawnBot(name);
+            BotManager.despawnBot(recipient);
+            test.assertTrue(Integer.valueOf(1).equals(job.dropped()) && left == 2 && received == 1,
+                    "Dropped " + job.dropped() + " left " + left + " received " + received + " " + status);
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "passage", tickLimit = 800)
+    public void passage(TestContext test) {
+        floor(test);
+        var world = test.getWorld();
+        for (int x = 0; x < 8; x++)
+            for (int y = 1; y <= 3; y++)
+                for (int z : new int[]{1, 3}) test.setBlockState(x, y, z, Blocks.STONE);
+        var door = test.getAbsolutePos(new BlockPos(3, 1, 2));
+        var gate = door.east();
+        var hatch = gate.east().up();
+        var state = Blocks.OAK_DOOR.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.EAST);
+        world.setBlockState(door, state, Block.FORCE_STATE | Block.NOTIFY_LISTENERS);
+        world.setBlockState(door.up(), state.with(Properties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER));
+        world.setBlockState(gate, Blocks.OAK_FENCE_GATE.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.EAST));
+        world.setBlockState(hatch, Blocks.OAK_TRAPDOOR.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.NORTH));
+        String name = uniqueName();
+        var bot = BotManager.spawnBot(world.getServer(), world, test.getAbsolute(new Vec3d(1.5, 1, 2.5)), -90, 0, name).bot();
+        var job = BotJob.move(door.east(3));
+        test.runAtTick(10, () -> test.assertTrue(job.start(bot, ignored -> {}), "Move failed"));
+        test.runAtTick(600, () -> {
+            var status = BotJob.status(bot);
+            job.cancel();
+            BotManager.despawnBot(name);
+            for (var pos : new BlockPos[]{door, gate, hatch})
+                test.assertTrue(world.getBlockState(pos).getOrEmpty(Properties.OPEN).orElse(false),
+                        "Closed " + pos + " " + world.getBlockState(pos) + " at " + bot.getPos() + " " + status);
+            test.assertTrue(bot.getX() >= door.getX() + 3, "Stuck " + bot.getPos());
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "hatch", tickLimit = 150)
+    public void descend(TestContext test) {
+        floor(test);
+        var world = test.getWorld();
+        var landing = test.getAbsolutePos(new BlockPos(2, 1, 2));
+        world.setBlockState(landing.up(), Blocks.OAK_TRAPDOOR.getDefaultState().with(Properties.BLOCK_HALF, BlockHalf.TOP));
+        String name = uniqueName();
+        var bot = BotManager.spawnBot(world.getServer(), world, Vec3d.ofBottomCenter(landing.up(2)), 0, 0, name).bot();
+        var job = BotJob.move(landing);
+        test.runAtTick(10, () -> test.assertTrue(job.start(bot, ignored -> {}), "Descent failed"));
+        test.runAtTick(100, () -> {
+            job.cancel();
+            BotManager.despawnBot(name);
+            test.assertTrue(bot.getBlockPos().equals(landing)
+                    && world.getBlockState(landing.up()).getOrEmpty(Properties.OPEN).orElse(false),
+                    "Hatch descent " + bot.getPos() + " " + world.getBlockState(landing.up()));
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "approach", tickLimit = 700)
+    public void approach(TestContext test) {
+        floor(test);
+        var world = test.getWorld();
+        String name = uniqueName(), leader = uniqueName();
+        var start = test.getAbsolute(new Vec3d(6.5, 1, 2.5));
+        var target = BotManager.spawnBot(world.getServer(), world, start, 0, 0, leader).bot();
+        var bot = BotManager.spawnBot(world.getServer(), world, start.add(-5, 0, 0), -90, 0, name).bot();
+        var job = BotJob.follow(leader);
+        test.runAtTick(10, () -> test.assertTrue(job.start(bot, ignored -> {}), "Follow failed"));
+        test.runAtTick(450, () -> bot.getInputController().setForward(true));
+        test.runAtTick(500, () -> {
+            double gap = target.distanceTo(bot);
+            boolean moving = bot.getInputController().isForward();
+            job.cancel();
+            BotManager.despawnBot(name);
+            BotManager.despawnBot(leader);
+            test.assertTrue(gap > 0.9 && gap <= 2.8 && target.getPos().distanceTo(start) < 0.05
+                    && !moving, "Gap " + gap + " leader drift " + target.getPos().subtract(start));
+            test.complete();
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, tickLimit = 1000)
+    public void pickupBeforeMining(TestContext test) {
+        var world = test.getWorld();
+        // Offline player UUIDs are name-based. Reusing them restores the last test's inventory.
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String collector = "Pickup" + suffix;
+        String leader = "Leader" + suffix;
+        for (int x = 0; x < 6; x++) {
+            for (int z = 0; z < 5; z++) test.setBlockState(x, 0, z, Blocks.STONE);
+        }
+        BlockPos dirt = new BlockPos(1, 1, 1);
+        test.setBlockState(dirt, Blocks.DIRT);
+        var spawn = BotManager.spawnBot(world.getServer(), world, test.getAbsolute(new Vec3d(1.5, 1, 2.5)),
+                0, 0, collector);
+        test.assertTrue(spawn.success(), "Bot spawn failed");
+        var bot = spawn.bot();
+        var drop = test.spawnItem(Items.DIRT, new Vec3d(4.5, 1.1, 2.5));
+        drop.setVelocity(Vec3d.ZERO);
+        drop.resetPickupDelay();
+        var tools = new RintawaTools();
+        String operation = UUID.randomUUID().toString();
+        test.runAtTick(15, () -> {
+            test.assertTrue(bot.getInventory().count(Items.DIRT) == 0, "Expected empty inventory");
+            test.assertTrue(drop.isAlive() && drop.isOnGround(), "Expected a loose item");
+            var args = new JsonObject();
+            args.addProperty("botId", bot.getUuid().toString());
+            args.addProperty("operationId", operation);
+            args.addProperty("item", "minecraft:dirt");
+            args.addProperty("count", 1);
+            var request = new JsonObject();
+            request.addProperty("name", "collect_item");
+            request.add("arguments", args);
+            var result = tools.handle(request, true);
+            test.assertTrue(!new Gson().toJsonTree(result).getAsJsonObject().has("error"), result.toString());
+        });
+        // The game-test server can advance hundreds of ticks during a real-time task cooldown.
+        test.runAtTick(600, () -> {
+            test.assertTrue(world.getBlockState(test.getAbsolutePos(dirt)).isOf(Blocks.DIRT), "Mined instead of picking up");
+            test.assertTrue(!drop.isAlive() && bot.getInventory().count(Items.DIRT) == 1,
+                    "Item was not collected at " + bot.getPos() + " " + BotJob.status(bot));
+            test.assertTrue(!bot.getInputController().isForward(), "Walk input still held after pickup");
+            var args = new JsonObject();
+            args.addProperty("operationId", operation);
+            var request = new JsonObject();
+            request.addProperty("name", "task_status");
+            request.add("arguments", args);
+            var status = new Gson().toJsonTree(tools.handle(request, true)).getAsJsonObject().getAsJsonObject("result");
+            test.assertTrue(status.get("state").getAsString().equals("completed"), status.toString());
+            var start = bot.getPos();
+            var target = BotManager.spawnBot(world.getServer(), world, start.add(0, 0, 1.65), 0, 0, leader);
+            test.assertTrue(target.success(), "Leader spawn failed");
+            var follow = BotJob.follow(leader);
+            test.assertTrue(follow.start(bot, ignored -> {}), "Follow did not start");
+            test.waitAndRun(200, () -> {
+                test.assertTrue(follow.active(), "Follow ended prematurely");
+                test.assertTrue(start.squaredDistanceTo(bot.getPos()) < 0.1, "Bot moved while near leader");
+                var toward = target.bot().getEyePos().subtract(bot.getEyePos()).normalize();
+                test.assertTrue(bot.getRotationVec(1).dotProduct(toward) > 0.95, "Bot did not face leader");
+                follow.cancel();
+                test.assertTrue(!follow.active(), "Follow still active after cancellation");
+                BotManager.despawnBot(leader);
+                BotManager.despawnBot(collector);
+                test.complete();
+            });
+        });
+    }
+}

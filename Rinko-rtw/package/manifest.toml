@@ -1,0 +1,20 @@
+id = "dev.rinko.minecraft"
+name = "Minecraft"
+version = "0.1.0-alpha"
+sdk = "^0.0"
+
+[[components]]
+id = "backend"
+kind = "runtime"
+target = "rintawa.runtime.wasm-component@1"
+entry = "backend.wasm"
+[components.permissions]
+runtime = ["background-task", "http-request"]
+
+[[components]]
+id = "panel"
+kind = "ui"
+target = "rintawa.runtime.web-bundle@2"
+entry = "web-bundle.toml"
+[components.permissions]
+runtime = ["background-task"]

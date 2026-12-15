@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.rinko.chat.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["ChatKeys", "ChatLayer","Selection"],
+  "injectors": {"defaultRequire": 1}
+}
