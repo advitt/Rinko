@@ -2,10 +2,10 @@ param([switch]$InitializeOnly)
 
 $ErrorActionPreference = 'Stop'
 $references = Join-Path $PSScriptRoot '..\references'
-$core = Join-Path $references 'rintawa-dev\target\release\rintawa.exe'
-$packages = Join-Path $references 'rtwKit-dev\native-dev-artifacts'
+$core = Join-Path $references 'rintawa-c0b9bbe\target\release\rintawa.exe'
+$packages = Join-Path $references 'rtwKit-81ffdcb\native-dev-artifacts'
 $template = Join-Path $PSScriptRoot 'build\dev\text-roleplay-minecraft-dev.rtw'
-$profile = Join-Path $PSScriptRoot 'build\dev\home'
+$profile = Join-Path $PSScriptRoot 'build\dev\home-81ffdcb'
 $marker = Join-Path $profile '.minecraft-world'
 
 function Invoke-Core {

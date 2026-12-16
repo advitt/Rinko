@@ -53,7 +53,10 @@ fn minecraft_follow_survives_capture_and_uses_the_bound_actor() {
             reply = advance(&mut request, reply, vec![r]);
         }};
     }
+    source["subjects"]["items"] = json!([Uuid::from_u128(5), actor]);
     next!("capture", SOURCE, source);
+    let x::Next::Calls { calls } = &reply.next else { panic!() };
+    assert_eq!(calls[0].input["subjects"], json!([actor]));
     next!("choose", DIRECTION, json!({"finish":false,"continueAfterReply":false,
         "subject":actor,"attribution":{"label":"ChatGPT"},"instruction":"Respond"}));
     let x::Next::Calls { calls } = &reply.next else { panic!() };

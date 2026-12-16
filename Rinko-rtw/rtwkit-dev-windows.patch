@@ -1,0 +1,59 @@
+diff --git a/scripts/build-roleplay-template.py b/scripts/build-roleplay-template.py
+index 862e4db..afb3b39 100644
+--- a/scripts/build-roleplay-template.py
++++ b/scripts/build-roleplay-template.py
+@@ -176,14 +176,15 @@ def build(artifacts: Path, output: Path, world_atlas: bool = False, memory: bool
+         with zipfile.ZipFile(temporary, "w") as package:
+             for name, data in sorted(files.items()):
+                 package.writestr(*archive_entry(name, data))
+-        with temporary.open("rb") as ready:
++        with temporary.open("rb+") as ready:
+             os.fsync(ready.fileno())
+         os.link(temporary, output)  # Fails if another process published this path.
+-        directory = os.open(output.parent, os.O_RDONLY)
+-        try:
+-            os.fsync(directory)
+-        finally:
+-            os.close(directory)
++        if os.name != "nt":
++            directory = os.open(output.parent, os.O_RDONLY)
++            try:
++                os.fsync(directory)
++            finally:
++                os.close(directory)
+     finally:
+         if temporary is not None:
+             temporary.unlink(missing_ok=True)
+diff --git a/scripts/roleplay_seed.py b/scripts/roleplay_seed.py
+index 5b5b4f7..c89ea93 100644
+--- a/scripts/roleplay_seed.py
++++ b/scripts/roleplay_seed.py
+@@ -6,6 +6,7 @@ Host validates/remaps the seed and separately approves runtime capabilities on u
+ """
+ from io import BytesIO
+ from contextlib import closing
++import hashlib
+ import json
+ from pathlib import Path
+ import re
+@@ -210,8 +211,18 @@ def make_seed(core, packages, adapter=None, *, character_expressions=False, cust
+                     definitions[slot, prop['key']] = prop['schema']
+     with tempfile.TemporaryDirectory(prefix='rtwkit-roleplay-seed-') as temporary:
+         home = Path(temporary)
+-        result = subprocess.run([binary, '--home', str(home), 'world-create'], check=True,
+-                                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
++        empty = home / 'empty-template.rtw'
++        with zipfile.ZipFile(empty, 'w') as archive:
++            archive.writestr('rtw.toml', 'format = 1\ncontent = "rintawa.world-template@1"\nentry = "template.json"\n')
++            archive.writestr('template.json', json.dumps({
++                'format': 1, 'name': 'Empty dev seed', 'components': [], 'composition': {},
++                'entry': None, 'seed': None,
++            }))
++        digest = 'sha256:' + hashlib.sha256(empty.read_bytes()).hexdigest()
++        subprocess.run([binary, '--home', str(home), 'package-install', str(empty)],
++                       check=True, text=True, capture_output=True)
++        result = subprocess.run([binary, '--home', str(home), 'world-create', '--template', digest],
++                                check=True, text=True, capture_output=True)
+         match = re.search(r'^world = ([0-9a-f-]{36})$', result.stdout, re.MULTILINE)
+         if match is None:
+             raise ValueError('Core did not return a canonical World ID')

@@ -1,7 +1,7 @@
 import type { Client } from '@rintawa/bridge';
 import { BridgeError } from '@rintawa/bridge';
 import { DomainClient, DomainError } from '@rintawa/domain';
-import { ExecutionAdmissionUnknown, ExecutionClient, type ExecutionOperation } from '../references/rtwKit-dev/web/domain/src/execution';
+import { ExecutionAdmissionUnknown, ExecutionClient, type ExecutionOperation } from '../references/rtwKit-81ffdcb/web/domain/src/execution';
 import profile from './dev-profile.json';
 
 export type Prompt = { id: string; text: string };
@@ -108,7 +108,7 @@ export function createDevInbox(client: Client, chats: DomainClient) {
     if (!operation) return;
     try {
       await checkpoint({ ...receipt, admission: undefined, operation });
-      const result = await execution.wait(operation, signal);
+      const result = await execution.observe(operation, signal);
       if (result.status !== 'completed') throw new Error(result.error?.code ?? result.status);
     } finally {
       if (signal.aborted) await execution.cancel(operation).catch(() => {});
@@ -159,14 +159,14 @@ export function createReactions(client: Client, chats: DomainClient) {
       if (result.status !== 'accepted') throw new Error('External Events — ' + result.status);
       const {conversation} = await chats.request<{conversation:{revision:string;lastEntryId:string|null}}>(
         'recent', {conversationId:link.conversation}, signal);
-      const cfg = await chats.request<{profileId:string;inputSchema:string;config:{context:object[]}}>(
+      const cfg = await chats.request<{profileId:string;inputSchema:string;config:{context:{binding:string}[]}}>(
         'get-execution', {}, signal);
       if (cfg.profileId !== profile.stockProfileId && cfg.profileId !== profile.profileId)
         throw new Error('Для реакции нужен профиль Text Roleplay + Minecraft.');
       signal.throwIfAborted();
       next = performance.now() + 20000;
       const operation = await execution.begin(profile.profileId,cfg.inputSchema,{
-        config:{...cfg.config,maxOutputs:1,allowUnattributed:false,context:[...cfg.config.context,{
+        config:{...cfg.config,maxOutputs:1,allowUnattributed:false,context:[...cfg.config.context.filter(c => c.binding !== "events"),{
           binding:'events',phase:'output',required:true,budgetBytes:8192,
           projection:{capture:false,subjects:true,contextRefs:false,relatedRefs:false,history:false},
         }]},
@@ -175,7 +175,7 @@ export function createReactions(client: Client, chats: DomainClient) {
         }},
       },()=>signal.aborted);
       try {
-        const run = await execution.wait(operation,signal);
+        const run = await execution.observe(operation,signal);
         if (run.status !== 'completed') throw new Error(run.error?.code ?? run.status);
       } finally {
         if (signal.aborted) await execution.cancel(operation).catch(()=>{});

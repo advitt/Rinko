@@ -1,3 +1,4 @@
+import { chooseExecutor } from './executor.mjs';
 import { connectPanel } from '@rintawa/bridge';
 import { DomainClient } from '@rintawa/domain';
 import { createChatSync } from './chat-sync';
@@ -55,18 +56,44 @@ async function startPanel() {
   const characters = new DomainClient(client, 'rintawa/character/v2');
   document.querySelector<HTMLElement>('#reactions-setting')!.hidden = !RINTAWA_DEV;
   document.querySelector<HTMLElement>('#executor-setting')!.hidden = !RINTAWA_DEV;
-  const restore = 'previous';
-  function offerPrevious() {
-    if (!RINTAWA_DEV) return;
-    executor.querySelector('option[value="previous"]')?.remove();
-    if (sync.lastActor) {
-      executor.add(new Option('Прежний исполнитель для той же привязки', restore), 0);
-      executor.value = restore;
+  const workflow = new DomainClient(client, 'rintawa/roleplay/v2');
+  const scenes = new DomainClient(client, 'rintawa/scenes/v2');
+  type Actor = { actorId: string; name: string };
+  async function cast(conversation?: string) {
+    const signal = AbortSignal.timeout(6000);
+    const {playerId,narratorId} = await workflow.request<{playerId:string;narratorId:string}>('get-roles',{},signal);
+    const actors: Actor[] = [];
+    if (conversation) {
+      const {items} = await scenes.request<{items:string[]}>('get-context-members',{itemId:conversation},signal);
+      for (let i=0;i<items.length;i+=64) {
+        const page = await characters.request<{items:Actor[]}>('get-actors',{itemIds:items.slice(i,i+64)},signal);
+        actors.push(...page.items);
+      }
     } else {
-      executor.value = '';
+      type Page = { items: {id:string;profile:{name:string}}[]; next:string|null };
+      let after: string|null = null;
+      do {
+        const page: Page = await characters.request('list',after ? {after} : {},signal);
+        for (const item of page.items) actors.push({actorId:item.id,name:item.profile.name});
+        if (after === page.next) break;
+        after = page.next;
+      } while (after);
     }
+    return {actors:actors.filter(a => a.actorId !== playerId),narratorId};
   }
-  offerPrevious();
+
+  function actorLabel(actor: Actor, narratorId: string, actors: Actor[]) {
+    if (actor.actorId === narratorId) return actor.name + ' · рассказчик';
+    const duplicates = actors.filter(a => a.name === actor.name && a.actorId !== narratorId);
+    return duplicates.length > 1 ? actor.name + ' · ' + actor.actorId.slice(-6) : actor.name;
+  }
+
+  function choices(actors: Actor[], narratorId: string) {
+    const prior = executor.value;
+    executor.replaceChildren(new Option('Автоматически', 'auto'), new Option('Только переписка', ''),
+      ...actors.map(a => new Option(actorLabel(a,narratorId,actors),a.actorId)));
+    executor.value = prior === '' || actors.some(a => a.actorId === prior) ? prior : 'auto';
+  }
   let running = false;
   let busy = false;
   let waitingPermission = false;
@@ -146,20 +173,27 @@ async function startPanel() {
         conversation = reply.chat.conversation;
       }
       const targetLink = { port: target, player: nickname, conversation, botId: bot.id, remember: remember.checked };
-      let actorId = RINTAWA_DEV ? executor.value || undefined : undefined;
-      let actorName = executor.selectedOptions[0]?.text;
-      if (actorId === restore) {
-        actorId = sync.matchingActor(targetLink);
-        if (actorId) {
-          const { items } = await characters.request<{ items: { actorId: string; name: string }[] }>(
-            'get-actors', { itemIds: [actorId] }, AbortSignal.timeout(4000),
-          );
-          actorName = items.find(item => item.actorId === actorId)?.name;
+      let actorId: string | undefined;
+      let actorName: string | undefined;
+      if (RINTAWA_DEV && executor.value !== '') {
+        const selection = executor.value;
+        const {actors,narratorId} = await cast(conversation);
+        let actor = actors.find(a => a.actorId === selection);
+        if (selection === 'auto') {
+          const page = await chats.request<{items:{attribution?:{kind:string;actorId:string}|null}[]}>(
+            'recent',{conversationId:conversation},AbortSignal.timeout(4000));
+          const recent = page.items.slice().reverse().flatMap(row =>
+            row.attribution?.kind === 'actor' ? [row.attribution.actorId] : []);
+          actor = chooseExecutor(actors,{botName:bot.name,narratorId,previous:sync.matchingActor(targetLink),recent});
         }
-        if (!actorId || !actorName) {
+        if (!actor) {
           settings.open = true;
-          throw new Error('Привязка изменилась или персонаж недоступен. Выбери исполнителя или только переписку.');
+          choices(actors,narratorId);
+          throw new Error(actors.length ? 'Выбери исполнителя из участников этого диалога.' :
+            'В сцене нет персонажей. Добавь персонажа или выбери «Только переписка».');
         }
+        actorId = actor.actorId;
+        actorName = actorLabel(actor,narratorId,actors);
       }
       if (RINTAWA_DEV && reactions.checked && !actorId) throw new Error('Для реакции на поглаживание выбери исполнителя Rintawa.');
       const link = { ...targetLink, actorId, reactions: RINTAWA_DEV && reactions.checked };
@@ -211,7 +245,6 @@ async function startPanel() {
     toggle.textContent = 'Запустить';
     toggle.classList.remove('secondary');
     for (const field of [port, player, bots, conversations, executor, remember, reactions]) field.disabled = false;
-    offerPrevious();
     busy = toggle.disabled = false;
   });
 
@@ -220,7 +253,7 @@ async function startPanel() {
   });
 
   settings.addEventListener('toggle', async () => {
-    if (!settings.open || running || loading) return;
+    if (!settings.open || running || loading || busy) return;
     loading = true;
     const selected = conversations.value;
     try {
@@ -235,22 +268,11 @@ async function startPanel() {
       conversations.replaceChildren(...options);
       conversations.value = options.some(option => option.value === selected) ? selected : '';
       if (RINTAWA_DEV) {
-        const selectedActor = executor.value;
-        const actors = [new Option('Только переписка', '')];
-        if (sync.lastActor) actors.unshift(new Option('Прежний исполнитель для той же привязки', restore));
-        type ActorPage = { items: { id: string; profile: { name: string } }[]; next: string | null };
-        let cursor: string | null = null;
-        do {
-          const page: ActorPage = await characters.request('list', cursor ? { after: cursor } : {}, AbortSignal.timeout(4000));
-          for (const actor of page.items) actors.push(new Option(actor.profile.name, actor.id));
-          if (cursor && cursor === page.next) break;
-          cursor = page.next;
-        } while (cursor);
-        executor.replaceChildren(...actors);
-        executor.value = actors.some(option => option.value === selectedActor) ? selectedActor : '';
+        const {actors,narratorId} = await cast(conversations.value || undefined);
+        if (!busy && !running) choices(actors,narratorId);
       }
     } catch {
-      report('settings', 'Не удалось загрузить список диалогов. Для автоматического выбора открой нужный чат.');
+      report('settings', 'Не удалось загрузить диалоги или персонажей. Проверь настройку ролей в мире.');
     } finally {
       loading = false;
     }

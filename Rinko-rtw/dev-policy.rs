@@ -47,7 +47,7 @@ fn find_blocks(text: &str) -> Vec<[String; 3]> {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Minecraft {
-    actor: uuid::Uuid,
+    pub(super) actor: uuid::Uuid,
     // The stock policy discards State::request immediately after capture.
     conversation: uuid::Uuid,
     message: uuid::Uuid,

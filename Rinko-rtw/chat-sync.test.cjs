@@ -1,5 +1,5 @@
 // From Rinko-rtw, build the test bundle and run with Node 24.
-// npx.cmd --yes esbuild@0.25.12 chat-sync.ts --bundle --platform=node --format=cjs --define:RINTAWA_DEV=true --alias:@rintawa/bridge=../references/rtwKit-dev/web/bridge/src/index.ts --alias:@rintawa/domain=../references/rtwKit-dev/web/domain/src/index.ts --inject:./dev-inbox.ts --outfile=build/dev/chat-sync.cjs
+// npx.cmd --yes esbuild@0.25.12 chat-sync.ts --bundle --platform=node --format=cjs --define:RINTAWA_DEV=true --alias:@rintawa/bridge=../references/rtwKit-81ffdcb/web/bridge/src/index.ts --alias:@rintawa/domain=../references/rtwKit-81ffdcb/web/domain/src/index.ts --inject:./dev-inbox.ts --outfile=build/dev/chat-sync.cjs
 // node chat-sync.test.cjs
 const { createChatSync } = require('./build/dev/chat-sync.cjs');
 const assert = require('node:assert/strict');
@@ -32,7 +32,7 @@ async function test() {
         return ok({subscribed:true,status:'accepted'});
       }
       if (arg.method === 'get-execution') return ok({
-        profileId:require('./dev-profile.json').stockProfileId, inputSchema:'test',config:{context:[]}
+        profileId:require('./dev-profile.json').stockProfileId, inputSchema:'test',config:{context:[{binding:'events',required:false},{binding:'character-output'}]}
       });
       if (arg.method === 'begin') {
         runs.push(arg.input);
@@ -77,6 +77,8 @@ async function test() {
     assert.equal(events[1].event.recipient,'rin-actor');
     assert.equal(events[1].event.type,'minecraft.petted');
     assert.equal(runs.length,1);
+    assert.deepEqual(runs[0].config.context.map(c=>c.binding),['character-output','events']);
+    assert.equal(runs[0].config.context[1].required,true);
     assert.equal(runs[0].request.trigger.kind,'continue');
     assert.equal(runs[0].request.minecraftReaction,'rin-actor');
   } finally { global.setTimeout=original; }

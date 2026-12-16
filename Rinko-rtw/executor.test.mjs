@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {chooseExecutor} from './executor.mjs';
+const actor = {actorId:'a',name:'ChatGPT'};
+const narrator = {actorId:'n',name:'ChatGPT'};
+const other = {actorId:'b',name:'Rin'};
+const pick = (actors, opts = {}) => chooseExecutor(actors,{botName:'Bot',narratorId:'n',recent:[],...opts});
+assert.equal(pick([narrator]),narrator);
+assert.equal(pick([actor,narrator]),actor);
+assert.equal(pick([actor,narrator],{previous:'a',recent:['n']}),narrator);
+assert.equal(pick([actor,other],{previous:'a',botName:'rin'}),other);
+assert.equal(pick([actor,other],{previous:'a',recent:['b']}),actor);
+assert.equal(pick([actor,other],{previous:'removed',recent:['b']}),other);
+assert.equal(pick([actor,other]),undefined);
+assert.equal(pick([]),undefined);
+console.log('Executor selection OK');

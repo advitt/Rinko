@@ -1,0 +1,78 @@
+"""Build the pinned upstream Text Roleplay template with External Events on Windows.
+
+Under references/, check out rtwKit at 81ffdcb in rtwKit-81ffdcb with
+core.autocrlf=false, and Core at c0b9bbe in rintawa-c0b9bbe. In the Core
+checkout apply rintawa-dev-windows.patch and run cargo build --release
+--locked -p rintawa. Use Git for Windows, Python 3.11+, Node 24 and the
+Rust toolchain specified by the kit. Run this script before build.ps1 -Dev.
+"""
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+root = Path(__file__).resolve().parent
+kit = root.parent / "references/rtwKit-81ffdcb"
+core = root.parent / "references/rintawa-c0b9bbe/target/release/rintawa.exe"
+revision = "81ffdcb6d4290bc94e35dc9de90b8eb5d5f3e98b"
+artifacts = kit / "native-dev-artifacts"
+
+
+def run(*args):
+    subprocess.run(args, cwd=kit, check=True)
+
+
+def build_packages():
+    # Prefer Git Bash explicitly. Windows may resolve "bash" to WSL instead.
+    git = Path(shutil.which("git.exe")).resolve()
+    bash = git.parent.parent / "bin/bash.exe"
+    if not bash.is_file():
+        raise FileNotFoundError(bash)
+    run("npm.cmd", "ci")
+    run("cargo", "build", "--locked", "-p", "rtwkit-registry-tool")
+    # Package scripts also run cargo, which may relink the active executable.
+    builder = kit / "target/registry-builder.exe"
+    shutil.copyfile(kit / "target/debug/rtwkit-registry-tool.exe", builder)
+    for config in sorted(kit.glob("packages/*/rtwkit.toml")):
+        slug = config.parent.name
+        if slug == "initiative":
+            continue
+        text = config.read_text(encoding="utf-8")
+        version = tomllib.loads(text)["package"]["version"]
+        patched = text.replace('command = ["bash",', f'command = ["{bash.as_posix()}",')
+        try:
+            if text != patched:
+                config.write_text(patched, encoding="utf-8", newline="")
+            with tempfile.TemporaryDirectory(dir=artifacts) as stage:
+                run(builder, "build-package", kit, slug, stage, "local/development",
+                    f"pkg-{slug}-v{version}", revision)
+                for file in Path(stage).iterdir():
+                    file.replace(artifacts / file.name)
+        finally:
+            if text != patched:
+                config.write_text(text, encoding="utf-8", newline="")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--template-only", action="store_true", help="reuse built upstream packages")
+    args = parser.parse_args()
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=kit, text=True).strip() != revision:
+        sys.exit(f"Expected rtwKit {revision} in {kit}")
+    if not core.is_file():
+        sys.exit(f"Build Core first: {core}")
+    patch = root / "rtwkit-dev-windows.patch"
+    if subprocess.run(["git", "apply", "--reverse", "--check", patch], cwd=kit,
+                      stderr=subprocess.DEVNULL).returncode:
+        run("git", "apply", patch)
+    artifacts.mkdir(exist_ok=True)
+    if not args.template_only:
+        build_packages()
+    with tempfile.TemporaryDirectory(dir=artifacts) as stage:
+        template = Path(stage) / "TextRoleplay.rtw"
+        run(sys.executable, kit / "scripts/build-roleplay-template.py", "--artifacts", artifacts,
+            "--output", template, "--world-atlas", "--memory", "--scenes", "--events", "--core", core)
+        template.replace(artifacts / template.name)

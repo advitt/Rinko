@@ -5,7 +5,7 @@ mod actions;
 
 #[cfg(feature = "dev")]
 wit_bindgen::generate!({
-    path: "../references/rtwKit-dev/wit",
+    path: "../references/rtwKit-81ffdcb/wit",
     world: "task-runtime-plugin",
 });
 
@@ -52,6 +52,8 @@ struct ChatView {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Presence {
+    #[cfg(feature = "dev")]
+    resolve: Option<String>,
     view: String,
     selection: Option<ChatSelection>,
     #[serde(default)]
@@ -247,6 +249,14 @@ impl State {
                 })
             {
                 reply(query.handle, Err("invalid-chat-view"));
+                continue;
+            }
+            #[cfg(feature = "dev")]
+            if let Some(conversation) = presence.resolve {
+                let actor = self.inbox.as_ref()
+                    .filter(|inbox| inbox.expires > now && inbox.conversation == conversation)
+                    .and_then(|_| self.actions.chat_actor(&conversation, now));
+                reply(query.handle, Ok(serde_json::json!({"actorId": actor})));
                 continue;
             }
             let index = self

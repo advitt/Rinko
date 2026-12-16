@@ -1,7 +1,9 @@
+import {readFileSync} from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import react from '../references/rtwKit-dev/node_modules/@vitejs/plugin-react/dist/index.js';
+import react from '../references/rtwKit-81ffdcb/node_modules/@vitejs/plugin-react/dist/index.js';
 
-const chat = new URL('../references/rtwKit-dev/packages/chat/', import.meta.url);
+const profile = JSON.parse(readFileSync(new URL('./dev-profile.json', import.meta.url), 'utf8'));
+const chat = new URL('../references/rtwKit-81ffdcb/packages/chat/', import.meta.url);
 const entry = fileURLToPath(new URL('src/main.tsx', chat)).replaceAll('\\', '/');
 const marker = '  const selectedConversation = conversation ?? rows.find(row => row.id === selected)?.conversation ?? null;';
 
@@ -19,6 +21,31 @@ export default {
     transform(source, id) {
       if (id !== entry) return;
       if (!source.includes(marker)) throw new Error('Dev Chat entry changed; update the Minecraft presence hook.');
+      // Only a freshly submitted player message can trigger tools. Never replay on regeneration.
+      function patch(before, after) {
+        if (source.split(before).length !== 2) throw new Error('Chat hook changed: ' + before);
+        source = source.replace(before, after);
+      }
+      patch('userMessageId?: string, recovery?: string) => {',
+            'userMessageId?: string, recovery?: string, fromComposer = false) => {');
+      patch('await generate(selected, ids[0]);','await generate(selected, ids[0], undefined, true);');
+      patch("      const bindings: ReplyBindings =", `      let minecraftActor: string | undefined;
+      if (fromComposer && userMessageId && bridge.current &&
+          (config.profileId === '${profile.stockProfileId}' || config.profileId === '${profile.profileId}')) {
+        const client = bridge.current;
+        try {
+          const providers = await client.request('runtime-context.selected-providers',
+            {id:'dev.rinko.minecraft.inbox',version:1}) as import('@rintawa/bridge').Caller[];
+          if (providers.length === 1) {
+            const payload = new TextEncoder().encode(JSON.stringify({view:minecraftView.current, resolve:id}));
+            const replies = await client.queryPeer('rinko/minecraft/chat-view/v1', payload, providers[0], AbortSignal.timeout(2500));
+            if (replies.length === 1) minecraftActor = JSON.parse(new TextDecoder().decode(replies[0])).actorId;
+          }
+        } catch { /* Without a live Minecraft connection the normal chat remains available. */ }
+      }
+      const bindings: ReplyBindings =`);
+      patch('execution.current.begin(config.profileId, config.inputSchema, { config: config.config, request: { conversationId: id,',
+            "execution.current.begin(minecraftActor ? '" + profile.profileId + "' : config.profileId, config.inputSchema, { config: config.config, request: { ...(minecraftActor ? {minecraftActor} : {}), conversationId: id,");
       return source.replace(marker, `${marker}
   const minecraftView = useRef(crypto.randomUUID());
   const minecraftTitle = selectedConversation?.title;
@@ -32,7 +59,7 @@ export default {
       }) as import('@rintawa/bridge').Caller[];
       if (providers.length !== 1 || controller.signal.aborted) return;
       const body = new TextEncoder().encode(JSON.stringify({ view: minecraftView.current, selection, focus }));
-      await client.queryTo('rinko/minecraft/chat-view/v1', body, providers[0], AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]));
+      await client.queryPeer('rinko/minecraft/chat-view/v1', body, providers[0], AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]));
     };
     const selection = selected && minecraftTitle
       ? { conversation: selected, title: minecraftTitle, character: '' } : null;

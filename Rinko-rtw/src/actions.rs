@@ -110,6 +110,13 @@ pub(crate) fn register() {
 }
 
 impl Actions {
+    #[cfg(feature = "dev")]
+    pub(crate) fn chat_actor(&self, conversation: &str, now: u64) -> Option<&str> {
+        self.binding.as_ref()
+            .filter(|binding| now < binding.expires && binding.approval.conversation == conversation)
+            .and_then(|binding| binding.approval.actor_id.as_deref())
+    }
+
     pub(crate) fn update(
         &mut self,
         port: u16,

@@ -35,6 +35,9 @@
     .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .7rem; margin-top: .6rem; }
     label { display: grid; gap: .2rem; font-size: .85rem; }
     input, select { width: 100%; padding: .45rem .55rem; color: inherit; background: var(--raised, #292929); border: 1px solid var(--border, #333); border-radius: .45rem; }
+    .check:not([hidden]) { display:flex; align-items:flex-start; gap:.5rem; grid-column:1/-1; }
+    .check input { flex:none; width:auto; margin:.2em 0 0; }
+    .check small { color:var(--muted, #aaa); }
     #operations { margin: 0; padding: 0; list-style: none; }
     #operations li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .6rem 0; border-bottom: 1px solid var(--border, #333); }
     code { padding: .1rem .25rem; border-radius: .25rem; background: var(--raised, #292929); }
@@ -45,7 +48,7 @@
     <section class="setup" aria-labelledby="title">
       <p class="tag">Rintawa · Minecraft</p>
       <h1 id="title">Персонаж в игре</h1>
-      <p class="description">Открой чат с персонажем и запусти подключение. В Minecraft пиши <code>/rin</code>, чтобы поговорить или дать задание боту.</p>
+      <p class="description">Открой чат с персонажем и запусти подключение. С выбранным исполнителем можно давать задания боту из Chat и через <code>/rin</code> в игре.</p>
       <div class="connection">
         <button id="toggle" type="button" disabled>Запустить</button>
         <p id="status" role="status">Подключение к Rintawa…</p>
@@ -66,9 +69,9 @@
         <label>Ник игрока <input id="player" list="players" maxlength="16" pattern="[A-Za-z0-9_]{1,16}" placeholder="Автоматически"></label>
         <datalist id="players"></datalist>
         <label>Бот <select id="bots"><option value="">Автоматически</option></select></label>
-        <label id="reactions-setting" hidden style="grid-column:1/-1"><input id="reactions" type="checkbox" style="width:auto"> Реагировать на поглаживания без /rin (запрос к ИИ, не чаще раза в 20 секунд)</label>
-        <label id="executor-setting" hidden>Исполнитель Rintawa <select id="executor"><option value="">Только переписка</option></select></label>
-        <label style="grid-column:1/-1;display:block"><input id="remember" type="checkbox" style="width:auto"> Запомнить этого бота и диалог для текущего мира Minecraft</label>
+        <label id="executor-setting" hidden>Исполнитель Rintawa <select id="executor"><option value="auto">Автоматически</option><option value="">Только переписка</option></select></label>
+        <label id="reactions-setting" class="check" hidden><input id="reactions" type="checkbox"><span>Реагировать на поглаживания без /rin<br><small>Запрос к ИИ не чаще раза в 20 секунд</small></span></label>
+        <label class="check"><input id="remember" type="checkbox"> Запомнить этого бота и диалог для текущего мира Minecraft</label>
         <small style="grid-column:1/-1">В одиночной игре бот появится на последнем месте. Новая привязка заменяет прежнюю. Отключить в игре — /rin-unbind.</small>
         <label>Локальный порт <input id="port" type="number" min="1" max="65535" value="8767" required></label>
       </div>

@@ -28,8 +28,8 @@ adds the Minecraft bridge and external events support. The Windows patch
 changes Rintawa Core file handling. These changes are part of the Rinko
 integration by advitt, December 2026.
 
-* Rintawa Core https://github.com/martrtr/rintawa/tree/d3531b1
-* rtwKit https://github.com/martrtr/rtwKit/tree/ead34e6415ff8c3985233462a9f0ef26e89574b9
+* Rintawa Core https://github.com/martrtr/rintawa/tree/c0b9bbefbedabc6d74287894e0cf62efaaa1d549
+* rtwKit https://github.com/martrtr/rtwKit/tree/81ffdcb6d4290bc94e35dc9de90b8eb5d5f3e98b
 
 The later-version option above does not extend to GPL-3.0-only components.
 

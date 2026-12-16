@@ -12,20 +12,11 @@ import uuid
 from zipfile import ZIP_DEFLATED, ZipFile
 
 root = Path(__file__).resolve().parent
-stock = root.parent / "references/rtwKit-dev/native-dev-artifacts/TextRoleplay.rtw"
+stock = root.parent / "references/rtwKit-81ffdcb/native-dev-artifacts/TextRoleplay.rtw"
 build = root / "build/dev"
 package = build / "minecraft.rtw"
 output = build / "text-roleplay-minecraft-dev.rtw"
 artifact_path = "extensions/minecraft.rtw"
-events = root.parent / "references/rtwKit-events/packages/events/build/events.rtw"
-events_data = events.read_bytes()
-events_digest = "sha256:" + hashlib.sha256(events_data).hexdigest()
-with ZipFile(BytesIO(events_data)) as z:
-    events_manifest = tomllib.loads(z.read("manifest.toml").decode())
-    events_schema = next(prop["schema"] for prop in json.loads(z.read("world-portability.json"))["properties"]
-                         if prop["key"] == "rintawa.events.admission@1")
-if events_manifest["id"] != "rintawa.rtwkit.events":
-    raise ValueError("Expected the rtwKit External Events package")
 profile_spec = json.loads((root / "dev-profile.json").read_text(encoding="utf-8"))
 
 
@@ -36,7 +27,7 @@ def chat_with_presence(data):
     result = BytesIO()
     with ZipFile(BytesIO(data)) as source, ZipFile(result, "w", ZIP_DEFLATED) as destination:
         manifest = tomllib.loads(source.read("manifest.toml").decode())
-        version = manifest["version"] + "+rinko.1"
+        version = manifest["version"] + "+rinko.2"
         for entry in source.infolist():
             if entry.filename.startswith("web/"):
                 continue
@@ -55,7 +46,7 @@ def policy_with_minecraft(data):
     result = BytesIO()
     with ZipFile(BytesIO(data)) as source, ZipFile(result, "w", ZIP_DEFLATED) as destination:
         manifest = tomllib.loads(source.read("manifest.toml").decode())
-        version = manifest["version"] + "+rinko.4"
+        version = manifest["version"] + "+rinko.6"
         for entry in source.infolist():
             contents = source.read(entry)
             if entry.filename == "backend.wasm":
@@ -80,18 +71,8 @@ def minecraft_seed(data):
 
 
 def update_admissions(database):
-    owner = uuid.UUID("d855f299-69ac-44a6-85b3-60145af62bdd").bytes
-    acl = {"revision": "1", "entries": [
-        {"subject": {"instanceId": "minecraft", "componentId": "panel"},
-         "operations": ["subscribe", "unsubscribe", "publish"]},
-        {"subject": {"instanceId": "execution", "componentId": "backend"},
-         "operations": ["collect", "revalidate"]},
-    ]}
-    database.execute("INSERT INTO property_registry(name,version,schema) VALUES(?,1,?)",
-                     ("rintawa.events.admission", json.dumps(events_schema, separators=(",", ":"), sort_keys=True)))
-    database.execute("INSERT INTO properties(item,name,version,data) VALUES(?,?,1,?)",
-                     (owner, "rintawa.events.admission", json.dumps(acl)))
     for name, operations in (
+        ("rintawa.events.admission", ["subscribe", "unsubscribe", "publish"]),
         ("rintawa.chat.admission", ["allocate", "begin-attributed-append"]),
         ("rintawa.execution.admission", ["begin"]),
     ):
@@ -119,12 +100,8 @@ def add_minecraft_profile(database):
         (stock_id, key),
     ).fetchone()
     profile = json.loads(data)
-    profile["bindings"].append({
-        "key": "events", "effect": "read", "operations": ["collect", "revalidate"],
-        "target": {"instanceId": "events", "componentId": "backend",
-                   "point": "rintawa/execution-call/v1", "contract": {"id": "rintawa.events", "version": 1}},
-        "inputSchema": "rintawa.context.request@1", "outputSchema": "rintawa.context.result@1",
-    })
+    if sum(b["key"] == "events" for b in profile["bindings"]) != 1:
+        raise ValueError("Rebuild TextRoleplay.rtw with --events")
     for binding in profile_spec["bindings"]:
         profile["bindings"].append({
             **binding,
@@ -150,14 +127,9 @@ with ZipFile(package) as archive:
 with ZipFile(stock) as source:
     template = json.loads(source.read("template.json"))
     template["name"] = "Text Roleplay + Minecraft (Dev)"
-    template["components"].append({
-        "slot": "events", "artifact": events_digest, "enabled": True,
-        "packageId": events_manifest["id"], "version": events_manifest["version"],
-    })
-    template["artifacts"].append({"digest": events_digest, "path": "extensions/events.rtw"})
-    template["composition"]["requestedGrants"].append({
-        "slot": "events", "componentId": "backend", "permission": "background-task",
-    })
+    events = [c for c in template["components"] if c["slot"] == "events" and c["enabled"]]
+    if len(events) != 1 or events[0]["packageId"] != "rintawa.rtwkit.events":
+        raise ValueError("Expected TextRoleplay.rtw built with --events")
     template["components"].append({
         "slot": "minecraft", "artifact": digest, "enabled": True,
         "packageId": manifest["id"], "version": manifest["version"],
@@ -198,7 +170,6 @@ with ZipFile(stock) as source:
                 archive.writestr(entry, contents)
             archive.writestr("template.json", json.dumps(template, ensure_ascii=False))
             archive.writestr(artifact_path, data)
-            archive.writestr("extensions/events.rtw", events_data)
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)

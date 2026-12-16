@@ -18,7 +18,7 @@ with ZipFile(temporary, "w") as archive:
         entry.external_attr = 0o100644 << 16
         data = path.read_bytes()
         if name == "manifest.toml" and build.name == "dev":
-            data = data.replace(b'version = "0.1.0-alpha"', b'version = "0.2.6"')
+            data = data.replace(b'version = "0.1.0-alpha"', b'version = "0.2.8"')
         archive.writestr(entry, data, compress_type=ZIP_DEFLATED)
 temporary.replace(artifact)
 print(artifact)

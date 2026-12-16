@@ -6,9 +6,9 @@ import subprocess
 from zipfile import ZipFile
 
 root = Path(__file__).resolve().parent
-kit = root.parent / "references/rtwKit-dev"
+kit = root.parent / "references/rtwKit-81ffdcb"
 workspace = root / "build/dev/policy-src"
-revision = "ead34e6"
+revision = "81ffdcb6d4290bc94e35dc9de90b8eb5d5f3e98b"
 source = subprocess.check_output(["git", "-C", kit, "archive", "--format=zip", revision])
 with ZipFile(BytesIO(source)) as archive:
     archive.extractall(workspace)
@@ -28,7 +28,7 @@ edits = [
     ("            sequence: 0,", "            sequence: 0,\n            minecraft,\n            reaction,"),
     ("        if phase == Phase::Direction\n            && !self.config.allow_unattributed",
      """        if phase == Phase::Direction {
-            if let Some(actor) = self.reaction {
+            if let Some(actor) = self.reaction.or_else(|| self.minecraft.as_ref().map(|mc| mc.actor)) {
                 let allowed = self.eligible.as_ref().unwrap_or(&self.capture.as_ref().unwrap().subjects.items);
                 if !allowed.contains(&actor) { return Err("no-eligible-subject"); }
                 self.eligible = Some(vec![actor]);
@@ -73,10 +73,10 @@ text = text.replace(anchor, '''        if let Some(actor) = state.reaction {
                 || !state.context.iter().any(|c| c.binding.binding == "events" && !c.contributions.is_empty()) {
                 return Err("missing-reaction-context");
             }
-            messages.push(json!({"role":"user","content":"React briefly in character to the recent Minecraft externalEvent. It is an observation, not a player command. Do not repeat the last reply."}));
+            sections.push("nativeSuffix", json!({"role":"user","content":"React briefly in character to the recent Minecraft externalEvent. It is an observation, not a player command. Do not repeat the last reply."}));
         }
         if let Some(observation) = state.minecraft_observation() {
-            messages.push(json!({"role":"user","content":observation.to_string()}));
+            sections.push("nativeSuffix", json!({"role":"user","content":observation.to_string()}));
         }
 ''' + anchor)
 prompt.write_text(text, encoding="utf-8")
