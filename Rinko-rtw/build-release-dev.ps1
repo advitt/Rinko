@@ -1,13 +1,14 @@
 param([string]$ByakushikiJar)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$version = '0.2.4'
+$properties = ConvertFrom-StringData (Get-Content -Raw -LiteralPath "$root\Rinko\gradle.properties")
+$version = $properties.mod_version
 $dist = Join-Path $root "dist\$version"
 $build = Join-Path $PSScriptRoot 'build\dev'
 if (!$ByakushikiJar) {
     & "$root\tungsten-bot\gradlew.bat" -p "$root\tungsten-bot" build
     if ($LASTEXITCODE) { throw 'Byakushiki build failed' }
-    $ByakushikiJar = "$root\tungsten-bot\build\libs\tungsten-bot-$version.jar"
+    $ByakushikiJar = "$root\tungsten-bot\build\libs\tungsten-bot-$($properties.byakushiki_version).jar"
 }
 $ByakushikiJar = (Resolve-Path -LiteralPath $ByakushikiJar).Path
 & "$root\Rinko\gradlew.bat" -p "$root\Rinko" build "-PbyakushikiJar=$ByakushikiJar"

@@ -89,6 +89,11 @@ public final class BotModels {
                         return 1;
                     }))
                     .then(literal("reload").executes(c -> reload(c.getSource())))
+                    .then(literal("idle").then(argument("bot",name)
+                            .executes(c -> control(c,"idle",null))
+                            .then(argument("gesture",StringArgumentType.word())
+                                    .suggests((c,b) -> CommandSource.suggestMatching(IdleClips.NAMES,b))
+                                    .executes(c -> control(c,"idle",StringArgumentType.getString(c,"gesture"))))))
                     .then(literal("animations").then(argument("bot",name)
                             .executes(c -> control(c,"list",null))))
                     .then(literal("play").then(argument("bot",name).then(argument("clip",StringArgumentType.greedyString())
@@ -122,8 +127,7 @@ public final class BotModels {
     private static AvatarState state(AbstractClientPlayerEntity player,Rig rig) {
         var state=states.get(player);
         if (state==null || state.rig!=rig) {
-            state=new AvatarState(rig);
-            state.blinkPhase=Math.floorMod(player.getUuid().hashCode(),5500)/1000f;
+            state=new AvatarState(rig,player.getUuid().hashCode());
             states.put(player,state);
         }
         return state;
@@ -159,6 +163,12 @@ public final class BotModels {
         String name=player.getGameProfile().getName();
         double now=(player.age+(double)src.getClient().getRenderTickCounter().getTickDelta(false))/20.0;
         var bedrock=target.rig().bedrock();
+        if (action.equals("idle")) {
+            var idle=bedrock==null ? state(player,target.rig()).idle :
+                    BedrockEntityRenderer.idle(player.getUuid(),bedrock);
+            src.sendFeedback(Text.literal(name+" → "+idle.control(value)));
+            return 1;
+        }
         if (bedrock!=null) {
             if (action.equals("list")) {
                 src.sendFeedback(Text.literal(name+" → "+String.join(", ",target.names())));
@@ -362,6 +372,17 @@ public final class BotModels {
         return loaded==null ? null : loaded.rig.bedrock();
     }
 
+    public static float bodyYaw(AbstractClientPlayerEntity player,float yaw,float delta) {
+        var loaded=assigned(player);
+        if (loaded==null || loaded.rig.bedrock()!=null) return yaw;
+        var state=state(player,loaded.rig);
+        float head=net.minecraft.util.math.MathHelper.lerpAngleDegrees(delta,player.prevHeadYaw,player.headYaw);
+        boolean standing=player.getPose()==net.minecraft.entity.EntityPose.STANDING && !player.hasVehicle()
+                && player.limbAnimator.getSpeed(delta)<.08f;
+        state.visualBodyYaw=state.bodyTurn.sample((player.age+(double)delta)/20,yaw,head,standing);
+        return state.visualBodyYaw;
+    }
+
     public static void beginRender(AbstractClientPlayerEntity player) {
         var state=states.get(player);
         if (state!=null) state.hands.clear();
@@ -407,16 +428,17 @@ public final class BotModels {
                 player.isUsingItem(),player.handSwinging,actionHand==net.minecraft.util.Hand.OFF_HAND,
                 actionArm==net.minecraft.util.Arm.LEFT);
         state.advance(new AvatarPhysics.Input(seconds,position.x,position.y,position.z,
-                net.minecraft.util.math.MathHelper.lerpAngleDegrees(delta,player.prevBodyYaw,player.bodyYaw),
+                state.visualBodyYaw,
                 net.minecraft.util.math.MathHelper.lerpAngleDegrees(delta,player.prevHeadYaw,player.headYaw)
                         +(state.interaction.pet()==null?0:state.interaction.pet().yaw()),
                 player.getPitch(delta)+(state.interaction.pet()==null?0:state.interaction.pet().pitch()),(float)Math.toDegrees(-pose.leftLeg.pitch),(float)Math.toDegrees(-pose.rightLeg.pitch),
                 player.isInSneakingPose(),player.isSwimming()));
+        boolean grounded=player.isOnGround() || bot.isOnGround();
         AvatarRenderer.render(loaded.rig,loaded.textures,pose,matrices,buffers,light,overlay,color,new AvatarRenderer.Motion((float)seconds,
-                player.isOnGround() && !player.hasVehicle()
-                        ? Math.clamp(player.limbAnimator.getSpeed()*3f,0f,1f) : -1f, player.isSprinting(),
+                grounded && !player.hasVehicle()
+                        ? Math.clamp(player.limbAnimator.getSpeed(delta)*3f,0f,1f) : -1f, player.isSprinting(),
                 bot.attention().gazeX(), bot.attention().gazeY(),player.getPose().name(),player.hasVehicle(),
-                !player.isOnGround() && !player.isSwimming() && !player.hasVehicle()),state);
+                !grounded && !player.isSwimming() && !player.hasVehicle()),state);
         return true;
     }
 }

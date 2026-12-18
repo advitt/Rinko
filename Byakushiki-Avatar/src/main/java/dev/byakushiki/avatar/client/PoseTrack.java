@@ -126,7 +126,7 @@ record PoseTrack(String channel, float duration, Clip clip, List<Key> keys, Stri
             case "once" -> seconds;
             case "hold" -> Math.min(seconds,duration);
             default -> seconds%duration;
-        } : clip == Clip.BLINK ? seconds % 5.5f : seconds % duration;
+        } : clip == Clip.BLINK ? seconds : seconds % duration;
         if (t>duration) return null;
         Key left = keys.getFirst();
         if (t<=left.time) return left.value;

@@ -19,7 +19,9 @@ final class AvatarState {
     final Map<Integer,Integer> emissive=new HashMap<>();
     final Map<String,Integer> outfits=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     boolean glow;
-    float blinkPhase;
+    final IdleMotion idle;
+    final BodyTurn bodyTurn=new BodyTurn();
+    float visualBodyYaw;
     private int primary=-1;
     private int replacement=-1;
     private PoseTrack selected;
@@ -29,7 +31,10 @@ final class AvatarState {
     private final Map<String,Float> scriptStarts=new HashMap<>();
     private static final float BLEND=.16f;
 
-    AvatarState(Rig rig) {
+    AvatarState(Rig rig) { this(rig,0); }
+
+    AvatarState(Rig rig,int seed) {
+        idle=new IdleMotion(seed);
         this.rig=rig;
         physics=new AvatarPhysics(rig);
         collect(rig.root());
@@ -71,6 +76,7 @@ final class AvatarState {
     }
 
     void advance(AvatarPhysics.Input input) {
+        idle.turning(input.time(),input.bodyYaw(),input.headYaw());
         if (enabled) physics.advance(input);
     }
 

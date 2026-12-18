@@ -67,6 +67,7 @@ final class FiguraLua {
         final Map<String,AvatarMixer.Layer> layers=new HashMap<>();
         boolean leftBusy,rightBusy;
         float nod,tilt,earDrop;
+        IdleMotion.Pose idle=IdleMotion.Pose.REST;
         private int budget = 8192;
 
         Frame(String model,String pose, Map<String,Point> rotations) {

@@ -61,6 +61,11 @@ final class AvatarMixer {
         frame.earDrop=12*fear+6*angry-4*happy;
 
         float walk=Math.max(0,motion.walk());
+        String blocked=motion.sitting() ? "сидит" : motion.airborne() || motion.walk()<0 ? "нет опоры" :
+                !motion.pose().equals("STANDING") ? motion.pose() :
+                using || swing ? "действие рукой" : frame.heldArm!=null || frame.interaction!=InteractionPose.NONE ?
+                "взаимодействие" : frame.playback!=null || frame.outgoing!=null ? "ручной клип" : null;
+        boolean authored=false;
         boolean run=motion.sprint() && clips.values().stream().anyMatch(t->t.clip()==Clip.RUN);
         for (var track:clips.values()) {
             String name=track.name();
@@ -86,6 +91,8 @@ final class AvatarMixer {
             channel.active=target>0;
             float blend=control==null ? .16f : target>channel.weight ? control.blendIn : control.blendOut;
             channel.weight=reset ? target : approach(channel.weight,target,dt,blend);
+            if (channel.weight>0 && track.clip()==Clip.IDLE) authored=true;
+            if (scripted && channel.active && track.clip()==Clip.CUSTOM) blocked="Lua — "+name;
             var manual=frame.playback!=null && frame.playback.name().equals(name) ? frame.playback :
                     frame.outgoing!=null && frame.outgoing.name().equals(name) ? frame.outgoing : null;
             if (manual!=null) {
@@ -93,9 +100,20 @@ final class AvatarMixer {
             } else if (channel.weight>0) {
                 boolean local=scripted || requested || track.clip()==Clip.CUSTOM;
                 float seconds=(local ? time-channel.start : time)*(control==null ? 1 : control.speed);
-                if (!local && track.clip()==Clip.BLINK) seconds+=state.blinkPhase;
+                if (!local && track.clip()==Clip.BLINK) {
+                    if (motion.pose().equals("SLEEPING") || frame.playback!=null) continue;
+                    float speed=control==null ? 1 : control.speed;
+                    if (speed<=0) continue;
+                    seconds=state.idle.blink(time,track.duration()/speed)*speed;
+                    if (seconds<0) continue;
+                }
                 frame.layers.put(name,new Layer(channel.weight,seconds,local,track.clip()!=Clip.IDLE && track.clip()!=Clip.BLINK));
             }
         }
+        boolean carrying=!frame.equipment.main().id().equals("minecraft:air")
+                || !frame.equipment.off().id().equals("minecraft:air");
+        float target=blocked==null ? 1-Math.max(0,walk-.12f)/.88f : 0;
+        if (blocked==null && !emotion.isEmpty() && !emotion.equals("neutral")) blocked="эмоция — "+emotion;
+        frame.idle=state.idle.sample(time,target,authored,blocked,carrying);
     }
 }

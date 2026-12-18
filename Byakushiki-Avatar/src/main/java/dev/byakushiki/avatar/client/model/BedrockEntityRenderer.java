@@ -1,6 +1,9 @@
 package dev.byakushiki.avatar.client.model;
 
 import dev.byakushiki.avatar.client.HandAnchors;
+import dev.byakushiki.avatar.client.IdleMotion;
+import dev.byakushiki.avatar.client.BodyTurn;
+import dev.byakushiki.avatar.client.InteractionPose;
 import net.minecraft.util.Arm;
 import dev.byakushiki.avatar.client.HandLink;
 import dev.byakushiki.avatar.client.Petting;
@@ -81,6 +84,9 @@ public final class BedrockEntityRenderer {
     }
 
     private static final class AnimRuntimeState {
+        final IdleMotion idle;
+        final BodyTurn bodyTurn=new BodyTurn();
+        AnimRuntimeState(UUID uuid) { idle=new IdleMotion(uuid.hashCode()); }
         final MolangEvaluator.Context molang = new MolangEvaluator.Context();
         final Map<String, BonePose> poses = new HashMap<>();
         final Map<String,BonePose> previous=new HashMap<>();
@@ -97,9 +103,9 @@ public final class BedrockEntityRenderer {
     }
 
     private static AnimRuntimeState runtime(UUID uuid,BedrockAsset model) {
-        AnimRuntimeState state = STATES.computeIfAbsent(uuid, id -> new AnimRuntimeState());
-        if (!model.id.equals(state.varsModelId)) {
-            state = new AnimRuntimeState();
+        AnimRuntimeState state = STATES.get(uuid);
+        if (state==null || !model.id.equals(state.varsModelId)) {
+            state = new AnimRuntimeState(uuid);
             STATES.put(uuid, state);
             state.molang.vars.putAll(model.config.defaultVars);
             state.varsModelId = model.id;
@@ -118,6 +124,8 @@ public final class BedrockEntityRenderer {
 
     public static void forget(UUID uuid) { STATES.remove(uuid); }
 
+    public static IdleMotion idle(UUID uuid,BedrockAsset model) { return runtime(uuid,model).idle; }
+
     public static void render(AbstractClientPlayerEntity entity,
                               BedrockAsset model,
                               int expressionId,
@@ -135,6 +143,10 @@ public final class BedrockEntityRenderer {
 
         float bodyYaw = MathHelper.lerpAngleDegrees(tickDelta, entity.prevBodyYaw, entity.bodyYaw);
         double nowSec = (entity.age + (double)tickDelta) / 20.0;
+        float headYaw=MathHelper.lerpAngleDegrees(tickDelta,entity.prevHeadYaw,entity.headYaw);
+        bodyYaw=state.bodyTurn.sample(nowSec,bodyYaw,headYaw,entity.getPose()==net.minecraft.entity.EntityPose.STANDING
+                && !entity.hasVehicle() && entity.limbAnimator.getSpeed(tickDelta)<.08f);
+        state.idle.turning(nowSec,bodyYaw,headYaw);
         double dt = Math.max(0.001, nowSec - state.prevTimeSec);
         double yawSpeed = Float.isNaN(state.prevBodyYaw) ? 0.0 : MathHelper.wrapDegrees(bodyYaw - state.prevBodyYaw) / dt;
         state.prevBodyYaw = bodyYaw;
@@ -182,6 +194,7 @@ public final class BedrockEntityRenderer {
         double globalTimeSec = nowSec;
 
         state.molang.updateFromEntity(entity, tickDelta, globalTimeSec, yawSpeed);
+        state.molang.headYaw=MathHelper.wrapDegrees(headYaw-bodyYaw);
 
         // Evaluate base motion animation first so molang3 sets v.s/v.f for physics pre_parallel2
         if (!mainAnimName.isEmpty()) {
@@ -191,7 +204,7 @@ public final class BedrockEntityRenderer {
                 applyAnimation(mainDef, state.molang, state.poses, false);
             }
         } else {
-            applyProceduralFallback(entity, tickDelta, state.poses);
+            applyProceduralFallback(entity, tickDelta, state.poses,bodyYaw);
         }
 
         // Apply pre_parallel layers (ear wiggle, hair/tail physics, blinking, background hiding)
@@ -204,8 +217,9 @@ public final class BedrockEntityRenderer {
         }
 
         var blink = model.animations.get("blink");
-        if (blink!=null && blink.length>0 && globalTimeSec%5.5<blink.length) {
-            state.molang.animTime=globalTimeSec%5.5;
+        float blinkTime=blink==null ? -1 : state.idle.blink(nowSec,blink.length);
+        if (blinkTime>=0 && !entity.isSleeping() && state.manual.isEmpty() && !"blink".equals(mainAnimName)) {
+            state.molang.animTime=blinkTime;
             applyAnimation(blink,state.molang,state.poses,true);
         }
 
@@ -238,7 +252,7 @@ public final class BedrockEntityRenderer {
             }
         }
 
-        var gesture=dev.byakushiki.avatar.client.InteractionPose.get(entity);
+        var gesture=InteractionPose.get(entity);
         var hand=state.poses.getOrDefault("RightArm",state.poses.get("rightarm"));
         var headPose=state.poses.getOrDefault("Head",state.poses.get("head"));
         if (hand!=null) hand.rotX-=gesture.arm();
@@ -249,6 +263,15 @@ public final class BedrockEntityRenderer {
             headPose.posY-=16*gesture.pet().drop();
         }
         var occupied=dev.byakushiki.avatar.client.HandLink.occupied(entity);
+        boolean resting=entity.isAlive() && entity.isOnGround() && !entity.hasVehicle()
+                && entity.getPose()==net.minecraft.entity.EntityPose.STANDING
+                && !entity.isUsingItem() && !entity.handSwinging && occupied==null
+                && gesture==InteractionPose.NONE && state.manual.isEmpty() && overlayAnim.isEmpty()
+                && (mainAnimName.isEmpty() || mainAnimName.equals("idle"));
+        float walk=entity.limbAnimator.getSpeed(tickDelta)*3;
+        var idle=state.idle.sample(nowSec,resting ? 1-Math.max(0,walk-.12f)/.88f : 0,mainAnimName.equals("idle"),
+                !resting ? "действие или смена позы" : expressionId!=0 ? "эмоция" : null,
+                !entity.getMainHandStack().isEmpty() || !entity.getOffHandStack().isEmpty());
         dev.byakushiki.avatar.client.HandLink.begin(entity,matrices);
         // Render geometry tree
         matrices.push();
@@ -262,7 +285,7 @@ public final class BedrockEntityRenderer {
 
         var hands=new HandAnchors();
         for (BedrockModelData.BoneDef root : model.geometry.roots) {
-            renderBoneRecursive(root, 0.0f, 0.0f, 0.0f, state.poses, model.config, hands, gesture.pet()!=null && Petting.active(), false, occupied,
+            renderBoneRecursive(root, 0.0f, 0.0f, 0.0f, state.poses, model.config, hands, gesture.pet()!=null && Petting.active(), false, occupied, idle, 0,
                     matrices, layer, vertexConsumers, light, overlay);
         }
 
@@ -290,6 +313,7 @@ public final class BedrockEntityRenderer {
                                             Map<String, BonePose> poses,
                                             BedrockModelConfig config,
                                             HandAnchors hands, boolean petting, boolean parentHair, Arm occupied,
+                                            IdleMotion.Pose idle, int idleParents,
                                             MatrixStack matrices,
                                             RenderLayer layer,
                                             VertexConsumerProvider consumers,
@@ -309,6 +333,8 @@ public final class BedrockEntityRenderer {
         float relPy = bone.pivotY - parentPivotY;
         float relPz = bone.pivotZ - parentPivotZ;
         matrices.translate(relPx, relPy, relPz);
+        if (idle!=IdleMotion.Pose.REST)
+            idleParents=idle.apply(matrices,HandAnchors.key(bone.name),idleParents,0,0,0);
 
         if (pose != null) {
             if (pose.posX != 0 || pose.posY != 0 || pose.posZ != 0) {
@@ -355,7 +381,7 @@ public final class BedrockEntityRenderer {
         }
 
         for (BedrockModelData.BoneDef child : bone.children) {
-            renderBoneRecursive(child, bone.pivotX, bone.pivotY, bone.pivotZ, poses, config, hands, petting, hair, occupied,
+            renderBoneRecursive(child, bone.pivotX, bone.pivotY, bone.pivotZ, poses, config, hands, petting, hair, occupied, idle, idleParents,
                     matrices, layer, consumers, light, overlay);
         }
 
@@ -631,8 +657,7 @@ public final class BedrockEntityRenderer {
             pose.rotX-=55*(float)Math.sin(Math.PI*entity.getHandSwingProgress(delta));
     }
 
-    private static void applyProceduralFallback(AbstractClientPlayerEntity entity, float tickDelta, Map<String, BonePose> poses) {
-        float bodyYaw = MathHelper.lerpAngleDegrees(tickDelta, entity.prevBodyYaw, entity.bodyYaw);
+    private static void applyProceduralFallback(AbstractClientPlayerEntity entity, float tickDelta, Map<String, BonePose> poses,float bodyYaw) {
         float headYaw = MathHelper.lerpAngleDegrees(tickDelta, entity.prevHeadYaw, entity.headYaw);
         float pitch = MathHelper.lerp(tickDelta, entity.prevPitch, entity.getPitch());
         float yawDelta = MathHelper.wrapDegrees(headYaw - bodyYaw);

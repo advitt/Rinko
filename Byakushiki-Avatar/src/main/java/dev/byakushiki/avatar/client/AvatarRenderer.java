@@ -63,12 +63,12 @@ final class AvatarRenderer {
             for (int i=0; i<rig.images().size(); i++) {
                 if ((used & (1<<i))==0) continue;
                 var out = buffers.get(state.texture(i),false);
-                draw(rig.root(), pose, matrices, out, i, light, overlay, color, 0, motion,frame,lua.model);
+                draw(rig.root(), pose, matrices, out, i, light, overlay, color, 0, 0, motion,frame,lua.model);
                 frame.hands=null;
                 Integer glow=state.emissive.get(i);
                 if (state.glow && glow!=null) {
                     draw(rig.root(),pose,matrices,buffers.get(glow,true),i,LightmapTextureManager.MAX_LIGHT_COORDINATE,
-                            overlay,color,0,motion,frame,lua.model);
+                            overlay,color,0,0,motion,frame,lua.model);
                 }
             }
         } finally {
@@ -161,7 +161,7 @@ final class AvatarRenderer {
     private static final int HAIR=64;
 
     private static void draw(Rig.Bone bone, BipedEntityModel<?> pose, MatrixStack m, VertexConsumer out,
-                             int texture, int light, int overlay, int color, int inherited, Motion motion, FiguraLua.Frame frame,String path) {
+                             int texture, int light, int overlay, int color, int inherited, int idleParents, Motion motion, FiguraLua.Frame frame,String path) {
         var scripted = frame.parts.get(path);
         if (scripted != null && !scripted.visible) return;
         var part = part(bone.key(),pose);
@@ -170,6 +170,10 @@ final class AvatarRenderer {
                 part == pose.rightArm ? 8 : part == pose.leftLeg ? 16 : 32;
         m.push();
 
+        if (scripted==null || !scripted.detached) {
+            var pivot=bone.pivot();
+            idleParents=frame.idle.apply(m,bone.key(),idleParents,pivot.x(),pivot.y(),pivot.z());
+        }
         if ((inherited & 2) != 0) {
             switch (bone.key()) {
                 case "iris", "iris2", "leftiris", "rightiris", "pupil", "leftpupil", "rightpupil", "leye", "reye" -> {
@@ -308,7 +312,7 @@ final class AvatarRenderer {
             }
             m.pop();
         }
-        for (var child : bone.children()) draw(child,pose,m,out,texture,light,overlay,color,(inherited & ~HAIR) | bit | (hair?HAIR:0),motion,frame,path+"."+child.name());
+        for (var child : bone.children()) draw(child,pose,m,out,texture,light,overlay,color,(inherited & ~HAIR) | bit | (hair?HAIR:0),idleParents,motion,frame,path+"."+child.name());
         m.pop();
     }
 }

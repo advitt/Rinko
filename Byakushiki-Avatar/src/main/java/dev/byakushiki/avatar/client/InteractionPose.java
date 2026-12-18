@@ -9,7 +9,7 @@ import net.minecraft.client.network.AbstractClientPlayerEntity;
 
 /** Client-only gestures. Never replace or cancel a Byakushiki task. */
 public record InteractionPose(float arm,String emotion,PetMotion pet) {
-    static final InteractionPose NONE=new InteractionPose(0,"",null);
+    public static final InteractionPose NONE=new InteractionPose(0,"",null);
     private static AbstractClientPlayerEntity hand, gesture;
     private static BotCompanion.Grip grip;
     private static long request;
