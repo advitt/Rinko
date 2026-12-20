@@ -11,6 +11,7 @@ type Bot = { id: string; name: string; boundConversation?: string };
 type Game = { bots: Bot[]; players: string[]; controlEnabled: boolean };
 type Chat = { conversation: string; title: string; character: string };
 
+const motion = document.querySelector<HTMLSelectElement>('#motion')!;
 const reactions = document.querySelector<HTMLInputElement>('#reactions')!;
 const remember = document.querySelector<HTMLInputElement>('#remember')!;
 const port = document.querySelector<HTMLInputElement>('#port')!;
@@ -55,6 +56,7 @@ async function startPanel() {
   const chats = new DomainClient(client, 'rintawa/chat/v1');
   const characters = new DomainClient(client, 'rintawa/character/v2');
   document.querySelector<HTMLElement>('#reactions-setting')!.hidden = !RINTAWA_DEV;
+  document.querySelector<HTMLElement>('#motion-setting')!.hidden = !RINTAWA_DEV;
   document.querySelector<HTMLElement>('#executor-setting')!.hidden = !RINTAWA_DEV;
   const workflow = new DomainClient(client, 'rintawa/roleplay/v2');
   const scenes = new DomainClient(client, 'rintawa/scenes/v2');
@@ -196,7 +198,7 @@ async function startPanel() {
         actorName = actorLabel(actor,narratorId,actors);
       }
       if (RINTAWA_DEV && reactions.checked && !actorId) throw new Error('Для реакции на поглаживание выбери исполнителя Rintawa.');
-      const link = { ...targetLink, actorId, reactions: RINTAWA_DEV && reactions.checked };
+      const link = { ...targetLink, actorId, motion:actorId ? motion.value : undefined, reactions: RINTAWA_DEV && reactions.checked };
       await actions.start(link);
       const chat = await sync.start(link);
       running = true;
@@ -215,7 +217,7 @@ async function startPanel() {
       remember.checked = false;
       detail.hidden = false;
       if (!game.controlEnabled) report('control', 'Чат работает. На сетевом сервере управление ботом включает оператор командой /rin-tools enable.');
-      for (const field of [port, player, bots, conversations, executor, remember, reactions]) field.disabled = true;
+      for (const field of [port, player, bots, conversations, executor, motion, remember, reactions]) field.disabled = true;
       settings.open = false;
     } catch (error) {
       await Promise.allSettled([sync.stop(), actions.stop()]);
@@ -244,7 +246,8 @@ async function startPanel() {
     detail.hidden = true;
     toggle.textContent = 'Запустить';
     toggle.classList.remove('secondary');
-    for (const field of [port, player, bots, conversations, executor, remember, reactions]) field.disabled = false;
+    motion.value='';
+    for (const field of [port, player, bots, conversations, executor, motion, remember, reactions]) field.disabled = false;
     busy = toggle.disabled = false;
   });
 

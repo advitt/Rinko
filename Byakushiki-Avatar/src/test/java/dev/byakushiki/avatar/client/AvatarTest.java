@@ -123,7 +123,7 @@ public class AvatarTest {
         }
     }
 
-    static final class Capture implements VertexConsumer {
+    static class Capture implements VertexConsumer {
         int count;
         public VertexConsumer vertex(float x,float y,float z) {
             assertTrue(Math.abs(x)<4 && Math.abs(y)<4 && Math.abs(z)<4);

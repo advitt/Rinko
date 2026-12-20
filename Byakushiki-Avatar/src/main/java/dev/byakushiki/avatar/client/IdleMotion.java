@@ -7,11 +7,49 @@ import net.minecraft.util.math.RotationAxis;
 public final class IdleMotion {
     private final int seed;
     private final IdleClips.Player player;
+    final ReactionMotion reaction=new ReactionMotion();
+    final MovementStyle style=new MovementStyle();
     private final double phase, breathRate;
     private double last=Double.NaN;
     private float weight;
     private double turnTime=Double.NaN,turn;
     private float lastBody,lastHead;
+    private int visibilityTick=-1;
+    private boolean visible;
+
+    public String observe(net.minecraft.client.network.AbstractClientPlayerEntity entity,
+                        dev.tungstenbot.client.BotLook.Frame look,float delta) {
+        var player=net.minecraft.client.MinecraftClient.getInstance().player;
+        float proximity=0;
+        boolean contact=false;
+        if (player!=null && !player.isSpectator() && !player.isInvisibleTo(entity)) {
+            var offset=player.getLerpedPos(delta).subtract(entity.getLerpedPos(delta));
+            double distance=offset.length();
+            if (distance<8 && distance>.001) {
+                if (visibilityTick!=entity.age) {
+                    visible=entity.canSee(player);
+                    visibilityTick=entity.age;
+                }
+                double angle=Math.toRadians(look.head());
+                double facing=(offset.z*Math.cos(angle)-offset.x*Math.sin(angle))/distance;
+                if (visible) {
+                    contact=look.attentive() && facing>.88;
+                    proximity=ReactionMotion.proximity(offset.x,offset.y,offset.z,look.body(),look.head());
+                }
+            }
+        }
+        boolean mainLeft=entity.getMainArm()==net.minecraft.util.Arm.LEFT;
+        boolean main=entity.getMainHandStack().isEmpty(), off=entity.getOffHandStack().isEmpty();
+        double now=(entity.age+(double)delta)/20;
+        var integration=BotModels.integration(entity);
+        style.avertGaze=integration.avertGaze(entity.getUuid());
+        String mood=style.update(now,BotModels.motion(entity),
+                integration.emotion(entity.getUuid(),entity.getWorld().getTime()),contact,integration.intensity(entity.getUuid()));
+        reaction.profile=style.profile;
+        reaction.update(now,entity.getWorld().getTime()+(double)delta,look,
+                Math.clamp(entity.limbAnimator.getSpeed(delta)*3,0,1),proximity,mainLeft?main:off,mainLeft?off:main);
+        return mood;
+    }
 
     /** Ease the resting pose out of the way, without writing to the entity's angles. */
     public void turning(double time,float bodyYaw,float headYaw) {
@@ -89,13 +127,15 @@ public final class IdleMotion {
         if (!(dt>=0 && dt<=.5)) weight=target;
         else weight+=Math.clamp(target-weight,(float)(-dt/.18),(float)(dt/.45));
         // Ignore small residual limb motion from interpolation after a stop.
-        var gesture=player.sample(seconds,blocked!=null ? blocked : target<.72f ? "ходьба" : null,carrying);
+        var gesture=player.sample(seconds,blocked!=null ? blocked : target<.72f ? "ходьба" : reaction.priority(seconds),
+                carrying,style.profile,reaction.room());
         if (weight==0) return Pose.REST;
         double t=seconds+phase;
         double w=smooth(weight);
-        double body=w*(authored ? .68 : 1);
+        double body=w*(authored ? .68 : 1)*style.profile.amplitude();
         double relaxed=body*(1-.88*turn);
-        var base=IdleClips.relax(t*(.88+.22*random(9)),(float)relaxed);
+        var base=reaction.apply(IdleClips.relax(t*(.88+.22*random(9)),(float)relaxed),seconds,(float)w);
+        base=style.apply(base,(float)w);
         double angle=t*breathRate+.26*Math.sin(t*.51);
         double breath=Math.sin(angle)*(.88+.12*Math.sin(t*.73));
         double lean=shift(t,6.8,2.4,100);
@@ -104,7 +144,8 @@ public final class IdleMotion {
                 (float)(body*(.85*Math.sin(angle-.4)+.48*lean)),
                 (float)(w*(.28*breath+.55*shift(t,4.8,1.65,500))),
                 (float)(w*.62*shift(t-.15,2.38,1.32,300)),(float)(w*-.65*lean),
-                (float)(w*.065*glance),(float)(w*.035*shift(t,2.38,.14,700)),base,gesture);
+                (float)(w*(.065*glance+.22*reaction.eyesX+style.gaze())),
+                (float)(w*(.035*shift(t,2.38,.14,700)+.1*reaction.eyesY)),base,gesture);
     }
 
     /** Model pixels and degrees. Carry flags down the hierarchy to avoid moving nested bones twice. */

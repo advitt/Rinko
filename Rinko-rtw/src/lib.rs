@@ -5,7 +5,7 @@ mod actions;
 
 #[cfg(feature = "dev")]
 wit_bindgen::generate!({
-    path: "../references/rtwKit-81ffdcb/wit",
+    path: "../references/rtwKit-e4912ac/wit",
     world: "task-runtime-plugin",
 });
 
@@ -99,6 +99,7 @@ struct Check {
 struct InboxBinding {
     conversation: String,
     head: String,
+    session: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -360,6 +361,7 @@ impl State {
         }
         if check.inbox_binding.as_ref().is_some_and(|binding| {
             check.inbox.is_none() || binding.conversation.len() != 36 || binding.head.len() > 36
+                || binding.session.as_ref().is_some_and(|id| id.len() != 36)
         }) {
             return Err("invalid-inbox-binding");
         }
@@ -368,7 +370,7 @@ impl State {
             (None, Some(player), None) => (
                 Kind::Inbox,
                 "inbox",
-                serde_json::json!({ "player": player })
+                serde_json::json!({ "player": player, "sessionId": check.inbox_binding.as_ref().and_then(|b| b.session.as_ref()) })
                     .to_string()
                     .into_bytes(),
             ),

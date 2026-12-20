@@ -132,6 +132,7 @@ public final class RintawaBridge implements ModInitializer {
 
     private void stop() {
         selectedBot=null;
+        AvatarSignals.clear();
         companion.close();
         Awareness.clear();
         Conversation.LOCAL.reset(false);
@@ -268,6 +269,7 @@ public final class RintawaBridge implements ModInitializer {
             var response = new LinkedHashMap<String,Object>();
             response.put("messages",queue != null ? List.copyOf(queue) : List.of());
             if (server.isHost(player.getGameProfile())) {
+                AvatarSignals.heartbeat(inbox.sessionId(),System.nanoTime());
                 var event=Conversation.LOCAL.recentGesture(selectedBot,System.nanoTime());
                 if (event!=null) response.put("gesture",event);
             }
@@ -334,9 +336,16 @@ public final class RintawaBridge implements ModInitializer {
             if (local) {
                 if ("start".equals(message.role())) {
                     selectedBot=message.botId();
+                    AvatarSignals.start(message.sessionId(),message.conversationId(),selectedBot,message.actorId(),
+                            message.motion(),System.nanoTime());
                     Conversation.LOCAL.start(message.conversationId());
                 }
-                else Conversation.LOCAL.stop(message.conversationId());
+                else if (message.sessionId()==null || AvatarSignals.matches(message.sessionId(),
+                        message.conversationId(),message.botId(),message.actorId())) {
+                    AvatarSignals.clear();
+                    selectedBot=null;
+                    Conversation.LOCAL.stop(message.conversationId());
+                }
             }
             return 200;
         }
@@ -353,8 +362,14 @@ public final class RintawaBridge implements ModInitializer {
         if (local) Conversation.LOCAL.add(message.messageId(),message.promptId(),mine,name,message.text(),
                 speaker==null?null:speaker.getUuid());
         else player.sendMessage(Text.literal("[" + name + "] " + message.text()), false);
-        if (speaker!=null && speaker.getWorld()==player.getWorld())
-            AvatarSignals.say(speaker.getUuid(),player.getWorld().getTime());
+        boolean linked=local && AvatarSignals.matches(message.sessionId(),message.conversationId(),
+                message.botId(),message.actorId());
+        if (speaker!=null && speaker.getWorld()==player.getWorld()
+                && (!local || message.sessionId()==null || linked)) {
+            if (linked) AvatarSignals.react(message.cue(),System.nanoTime());
+            speaker.attention().speakingTo(player,message.text().length());
+            AvatarSignals.say(speaker.getUuid(),speaker.attention().speechEnd());
+        }
         delivered.put(key, true);
         if (delivered.size() > 4096) {
             delivered.pollFirstEntry();
@@ -382,11 +397,12 @@ public final class RintawaBridge implements ModInitializer {
     private record Prompt(UUID id, String text) {
     }
 
-    private record Inbox(String player) {
+    private record Inbox(String player,UUID sessionId) {
     }
 
     private record Chat(UUID conversationId, UUID messageId, String player, String character, String text,
-                        String role, UUID botId, UUID promptId, boolean remember) {
+                        String role, UUID botId, UUID promptId, boolean remember, UUID sessionId,
+                        String actorId, AvatarSignals.Traits motion, AvatarSignals.Cue cue) {
         boolean valid() {
             if (conversationId==null || player==null || !player.matches("[a-zA-Z0-9_]{1,16}")) return false;
             if ("start".equals(role) || "stop".equals(role)) return true;

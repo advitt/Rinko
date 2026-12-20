@@ -2,6 +2,7 @@ package dev.rinko.client;
 
 import dev.byakushiki.avatar.client.AvatarIntegration;
 import dev.byakushiki.avatar.client.BotModels;
+import dev.byakushiki.avatar.client.MotionProfile;
 import dev.rinko.AvatarSignals;
 import net.fabricmc.api.ClientModInitializer;
 import net.minecraft.client.MinecraftClient;
@@ -17,6 +18,18 @@ public final class RinkoClient implements ClientModInitializer, AvatarIntegratio
     @Override public String id() { return "rinko"; }
     @Override public String modelCommand() { return "rinkomodel"; }
     @Override public String emotion(UUID bot, long tick) { return AvatarSignals.emotion(bot,tick); }
+    @Override public MotionProfile linkedMotion(UUID bot) {
+        var p=AvatarSignals.traits(bot,System.nanoTime());
+        return p==null ? null : new MotionProfile(p.energy(),p.shyness(),p.expressiveness(),p.confidence());
+    }
+    @Override public boolean avertGaze(UUID bot) {
+        var cue=AvatarSignals.cue(bot,System.nanoTime());
+        return cue!=null && "away".equals(cue.focus());
+    }
+    @Override public float intensity(UUID bot) {
+        var cue=AvatarSignals.cue(bot,System.nanoTime());
+        return cue==null ? 1 : cue.intensity();
+    }
     @Override public void tick(MinecraftClient client) { Presence.tick(client); }
     @Override public boolean offersGift() { return true; }
     @Override public void gift(AbstractClientPlayerEntity bot) { Presence.send(bot,"gift"); }

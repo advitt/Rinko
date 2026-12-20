@@ -1,3 +1,44 @@
+diff --git a/packages/package-manager/src/main.tsx b/packages/package-manager/src/main.tsx
+index f5ab3db..b65d3fe 100644
+--- a/packages/package-manager/src/main.tsx
++++ b/packages/package-manager/src/main.tsx
+@@ -1,6 +1,6 @@
+ import {contracts,prepare,type Choice,type Plan,type Provider} from './dependencies';
+ import {DependencyReview} from './DependencyReview';
+-import {Hub} from './Hub';
++import {Hub} from './Hub.tsx';
+ import {useHub} from './useHub';
+ import { useExtensionUpdates } from './ExtensionUpdates';
+ import { hasInstallation } from './extension-updates';
+diff --git a/scripts/local-run.py b/scripts/local-run.py
+index 5dd17e7..5f3f584 100644
+--- a/scripts/local-run.py
++++ b/scripts/local-run.py
+@@ -3,7 +3,6 @@
+ import argparse
+ from contextlib import ExitStack, contextmanager
+ import copy
+-import fcntl
+ import hashlib
+ import json
+ import os
+@@ -129,6 +128,7 @@ def package_inputs(kit, packages, metadata, files, env_key):
+ @contextmanager
+ def lock(path, *, blocking=False):
+     path.parent.mkdir(parents=True, exist_ok=True)
++    import fcntl
+     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+     try:
+         fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+@@ -148,6 +148,8 @@ def atomic_write(path, data):
+             output.flush()
+             os.fsync(output.fileno())
+         os.replace(temporary, path)
++        if os.name == 'nt':
++            return
+         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+         try:
+             os.fsync(directory)
 diff --git a/scripts/build-roleplay-template.py b/scripts/build-roleplay-template.py
 index 862e4db..afb3b39 100644
 --- a/scripts/build-roleplay-template.py

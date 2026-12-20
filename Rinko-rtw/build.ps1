@@ -2,7 +2,7 @@ param([switch]$Dev)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$kitName = if ($Dev) { 'rtwKit-81ffdcb' } else { 'rtwKit' }
+$kitName = if ($Dev) { 'rtwKit-e4912ac' } else { 'rtwKit' }
 $kit = Join-Path $PSScriptRoot "..\references\$kitName"
 $features = if ($Dev) { @('--features', 'dev') } else { @() }
 $output = if ($Dev) { 'build/dev' } else { 'build' }

@@ -177,8 +177,8 @@ final class AvatarRenderer {
         if ((inherited & 2) != 0) {
             switch (bone.key()) {
                 case "iris", "iris2", "leftiris", "rightiris", "pupil", "leftpupil", "rightpupil", "leye", "reye" -> {
-                    float lookX=(float)Math.sin(pose.head.yaw)*.24f+motion.gazeX()*.22f;
-                    float lookY=-(float)Math.sin(pose.head.pitch)*.2f+motion.gazeY()*.1f;
+                    float lookX=(float)Math.sin(pose.head.yaw)*.24f;
+                    float lookY=-(float)Math.sin(pose.head.pitch)*.2f;
                     m.translate(Math.clamp(lookX,-.4f,.4f),Math.clamp(lookY,-.25f,.25f),0);
                 }
             }

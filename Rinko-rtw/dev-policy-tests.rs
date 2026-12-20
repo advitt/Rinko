@@ -37,13 +37,22 @@ fn minecraft_bring_revalidates_after_stopping_follow() {
 
 #[test]
 fn minecraft_follow_survives_capture_and_uses_the_bound_actor() {
-    let mut request = initial(config());
+    let mut cfg = config();
+    cfg.character_expressions = true;
+    let mut request = initial(cfg);
     let actor = Uuid::from_u128(2);
     let conversation = Uuid::from_u128(3);
     let message = Uuid::from_u128(4);
     request.input["request"] = json!({"conversationId":conversation,"minecraftActor":actor,
         "trigger":{"kind":"message","messageId":message}});
     let mut reply = step(request.clone()).unwrap();
+    let x::Next::Check { call } = &reply.next else { panic!() };
+    assert_eq!(call.operation,"publish-expression");
+    let checked = x::CallResult {
+        id:call.id.clone(),status:x::Status::Completed,output_schema:OUTPUT.into(),
+        value:Value::Null,error:None,receipt:Value::Null,
+    };
+    reply=advance(&mut request,reply,vec![checked]);
     let mut source = captured();
     source["history"]["items"][0]["text"] = json!("иди за мной");
     macro_rules! next {
@@ -76,9 +85,12 @@ fn minecraft_follow_survives_capture_and_uses_the_bound_actor() {
     let x::Next::Calls { calls } = &reply.next else { panic!() };
     let messages=calls[0].input["messages"].to_string();
     assert!(messages.contains("minecraftResults") && messages.contains("gift") && messages.contains("currentResponse"));
-    next!("generate", INFERENCE, json!({"text":"Иду за тобой."}));
+    let cue=json!({"emotion":"joy","intensity":0.85,"attention":{"target":"speaker"}});
+    next!("generate", INFERENCE, json!({"text":json!({"text":"Иду за тобой.","expression":cue}).to_string()}));
     next!("revalidate", SOURCE, json!({"valid":true}));
-    assert_eq!(operation(&reply), "finalize");
+    assert_eq!(operation(&reply), "publish-expression");
+    let x::Next::Calls { calls } = &reply.next else { panic!() };
+    assert_eq!(calls[0].input["expression"],cue);
 }
 
 #[test]

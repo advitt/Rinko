@@ -36,6 +36,32 @@ public class PickupGameTest implements FabricGameTest {
             for (int z = 0; z < 6; z++) test.setBlockState(x, 0, z, Blocks.STONE);
     }
 
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "noticeBehind", tickLimit = 60)
+    public void noticeBehind(TestContext test) {
+        floor(test);
+        var world=test.getWorld();
+        String name=uniqueName();
+        var start=test.getAbsolute(new Vec3d(3.5,1,4.5));
+        var bot=BotManager.spawnBot(world.getServer(),world,start,0,0,name).bot();
+        int[] previous={0};
+        test.runAtTick(8,()->{
+            previous[0]=bot.attention().focusSerial();
+            world.emitGameEvent(null,GameEvent.BLOCK_OPEN,bot.getPos().add(1,1,-3));
+        });
+        test.runAtTick(10,()->{
+            test.assertTrue(bot.attention().focusSerial()!=previous[0],"sound did not change focus");
+            test.assertTrue(Math.abs(bot.attention().gazeX())>.8 && Math.abs(bot.getYaw())<20,
+                    "eyes should lead the head");
+        });
+        test.runAtTick(33,()->{
+            boolean turned=Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees(bot.getYaw()+161.565f))<5;
+            boolean still=bot.getPos().distanceTo(start)<.12;
+            BotManager.despawnBot(name);
+            test.assertTrue(turned && still,"unexpected yaw or displacement after sound");
+            test.complete();
+        });
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "handContact", tickLimit = 90)
     public void handContact(TestContext test) {
         floor(test);

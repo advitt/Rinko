@@ -14,7 +14,7 @@ final class AvatarMixer {
     private final Map<String,Channel> channels=new HashMap<>();
     private String emotion="";
     private boolean using,swing,offhand,left;
-    private float last=Float.NaN, happy,fear,angry,talk;
+    private float last=Float.NaN, happy,fear,angry;
 
     void inputs(String emotion,boolean using,boolean swing,boolean offhand,boolean left) {
         this.emotion=emotion==null ? "" : emotion.toLowerCase(Locale.ROOT);
@@ -41,6 +41,7 @@ final class AvatarMixer {
         last=time;
         if (reset) { channels.clear(); dt=1; }
         var clips=state.clips;
+        String speech=state.idle.reaction.speaking(time) ? first(clips,"talk","speak","talking") : "";
         String face=switch (emotion) {
             case "happy" -> first(clips,"happy","smile","joy");
             case "angry" -> first(clips,"angry","anger");
@@ -55,8 +56,7 @@ final class AvatarMixer {
         happy=approach(happy,emotion.equals("happy") ? 1 : 0,dt,.25f);
         fear=approach(fear,emotion.equals("fear") ? 1 : 0,dt,.2f);
         angry=approach(angry,emotion.equals("angry") ? 1 : 0,dt,.2f);
-        talk=approach(talk,emotion.equals("talk") ? 1 : 0,dt,.2f);
-        frame.nod=happy*3-angry*4+fear*4+talk*3*(float)Math.sin(time*8);
+        frame.nod=happy*3-angry*4+fear*4;
         frame.tilt=happy*4-fear*3;
         frame.earDrop=12*fear+6*angry-4*happy;
 
@@ -84,7 +84,7 @@ final class AvatarMixer {
             };
             boolean scripted=control!=null && control.playing!=null;
             if (scripted) target=control.playing ? 1 : 0;
-            boolean requested=name.equals(action) || name.equals(face);
+            boolean requested=name.equals(action) || name.equals(face) || name.equals(speech);
             if (requested) target=1;
             var channel=channels.computeIfAbsent(name,k->new Channel());
             if (!channel.active && target>0 && channel.weight==0) channel.start=time;

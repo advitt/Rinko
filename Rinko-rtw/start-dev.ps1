@@ -1,11 +1,21 @@
-param([switch]$InitializeOnly)
+param([switch]$InitializeOnly, [switch]$WindowsSetup = $true)
 
 $ErrorActionPreference = 'Stop'
 $references = Join-Path $PSScriptRoot '..\references'
 $core = Join-Path $references 'rintawa-c0b9bbe\target\release\rintawa.exe'
-$packages = Join-Path $references 'rtwKit-81ffdcb\native-dev-artifacts'
+$packages = Join-Path $references 'rtwKit-e4912ac\native-dev-artifacts'
 $template = Join-Path $PSScriptRoot 'build\dev\text-roleplay-minecraft-dev.rtw'
-$profile = Join-Path $PSScriptRoot 'build\dev\home-81ffdcb'
+$profile = Join-Path $PSScriptRoot 'build\dev\home-e4912ac'
+if ($WindowsSetup) {
+    $core = Join-Path $env:LOCALAPPDATA 'Programs\Rintawa\rintawa.exe'
+    if (!(Test-Path -LiteralPath $core)) { throw "RintawaSetup installation missing at $core" }
+    $profile = Join-Path $PSScriptRoot 'build\dev\home-windows-e4912ac'
+    if (!(Test-Path $profile) -and (Test-Path "$PSScriptRoot\build\dev\home-windows-motion\.minecraft-world")) {
+        Write-Host 'Migrating a copy of the previous Minecraft profile...'
+        & python -X utf8 "$PSScriptRoot\upgrade-windows.py"
+        if ($LASTEXITCODE) { throw 'Profile migration failed. The original profile is unchanged.' }
+    }
+}
 $marker = Join-Path $profile '.minecraft-world'
 
 function Invoke-Core {
@@ -21,9 +31,10 @@ if (!(Test-Path $marker)) {
             shell = @('background-task', 'world-session-read', 'composition-read', 'world-session-write',
                       'runtime-policy-write', 'secret-manage', 'asset-read', 'asset-import')
             home = @('background-task', 'world-session-read', 'asset-read')
+            settings = @('background-task')
         }
         'settings-ui' = @{ settings = @('background-task'); appearance = @('background-task') }
-        'package-manager' = @{ ui = @('background-task'); backend = @('background-task'); settings = @('background-task') }
+        'package-manager' = @{ ui = @('background-task', 'asset-read'); hub = @('background-task', 'asset-read'); backend = @('background-task'); settings = @('background-task') }
         'ai-provider' = @{
             backend = @('background-task', 'shared-credential-read')
             settings = @('background-task', 'secret-prompt', 'credential-manage')

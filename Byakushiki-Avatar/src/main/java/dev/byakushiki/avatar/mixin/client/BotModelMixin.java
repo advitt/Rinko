@@ -18,16 +18,6 @@ import org.spongepowered.asm.mixin.injection.At;
 
 @Mixin(LivingEntityRenderer.class)
 abstract class BotModelMixin {
-    // First stored float after the two float arguments is body yaw in 1.21.1.
-    // Filter the stored result after Byakushiki and before vanilla computes relative head yaw.
-    @org.spongepowered.asm.mixin.injection.ModifyVariable(
-            method="render(Lnet/minecraft/entity/LivingEntity;FFLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/VertexConsumerProvider;I)V",
-            at=@At(value="STORE",ordinal=0),ordinal=2)
-    private float avatar$bodyTurn(float angle,LivingEntity entity,float yaw,float delta,
-                                  MatrixStack matrices,VertexConsumerProvider buffers,int light) {
-        return entity instanceof AbstractClientPlayerEntity player ? BotModels.bodyYaw(player,angle,delta) : angle;
-    }
-
     @org.spongepowered.asm.mixin.injection.Inject(
             method="render(Lnet/minecraft/entity/LivingEntity;FFLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/VertexConsumerProvider;I)V",
             at=@At("HEAD"))

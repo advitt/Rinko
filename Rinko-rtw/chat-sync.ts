@@ -1,3 +1,4 @@
+import { traits, reaction, type Expression } from './motion';
 import type { Client } from '../references/rtwKit/web/bridge/src/index';
 import { DomainClient } from '@rintawa/domain';
 import type { createDevInbox as makeDevInbox, createReactions as makeReactions, Gesture, Prompt, Receipt } from './dev-inbox';
@@ -7,8 +8,8 @@ type Conversation = { title: string; characterId: string | null };
 declare const RINTAWA_DEV: boolean;
 declare const createDevInbox: typeof makeDevInbox;
 declare const createReactions: typeof makeReactions;
-type Entry = { entryId: string; messageId: string; attribution?: { name: string } | null; message: { role: string; text: string } };
-export type ChatLink = { conversation: string; player: string; port: number; actorId?: string; botId?: string; remember?: boolean; reactions?: boolean };
+type Entry = { entryId: string; messageId: string; attribution?: { name: string; actorId?: string } | null; message: { role: string; text: string; revision?:string } };
+export type ChatLink = { conversation: string; player: string; port: number; actorId?: string; botId?: string; remember?: boolean; reactions?: boolean; motion?: string; sessionId?: string };
 type Binding = ChatLink & { cursor: string; inboxHead: string; receipt?: Receipt };
 
 export async function createChatSync(client: Client, reportError: (error: string) => void) {
@@ -16,14 +17,14 @@ export async function createChatSync(client: Client, reportError: (error: string
   const characters = new DomainClient(client, 'rintawa/character/v1');
   const receive = RINTAWA_DEV ? createDevInbox(client, chats) : undefined;
   const saved = await client.getState();
-  const [savedBot, savedActor] = (saved.executor ?? '').split('/');
+  const [savedBot, savedActor, savedMotion] = (saved.executor ?? '').split('/');
   const receipt = RINTAWA_DEV && saved.receipt ? JSON.parse(saved.receipt) as Receipt : undefined;
   if (receipt && saved.run) receipt.operation = JSON.parse(saved.run);
   if (receipt && saved.admission) receipt.admission = saved.admission;
   let previous: Binding | null = saved.conversation && saved.player && saved.port
     ? { conversation: saved.conversation, player: saved.player, port: Number(saved.port),
       cursor: saved.cursor ?? '', inboxHead: saved.inboxHead ?? '',
-      botId: savedBot, actorId: savedActor, receipt }
+      botId: savedBot, actorId: savedActor, motion:savedMotion, receipt }
     : null;
   let session: {
     binding: Binding; character: string; abort: AbortController; echoes: Map<string, string>;
@@ -38,7 +39,7 @@ export async function createChatSync(client: Client, reportError: (error: string
       cursor: binding.cursor, inboxHead: binding.inboxHead,
       // ViewState allows eight keys, including the in-flight receipt and operation.
       ...(RINTAWA_DEV && binding.botId && binding.actorId
-        ? { executor: binding.botId + '/' + binding.actorId } : {}),
+        ? { executor: [binding.botId,binding.actorId,binding.motion].filter(Boolean).join('/') } : {}),
       ...(binding.receipt ? { receipt: JSON.stringify(receipt) } : {}),
       ...(operation ? { run: JSON.stringify(operation) } : {}),
       ...(admission ? { admission } : {}),
@@ -49,7 +50,7 @@ export async function createChatSync(client: Client, reportError: (error: string
   async function inbox(binding: Binding) {
     const response = await minecraftRequest<{ messages?: Prompt[]; gesture?: Gesture; error?: string }>(client, {
       port: binding.port, inbox: binding.player,
-      inbox_binding: { conversation: binding.conversation, head: binding.inboxHead },
+      inbox_binding: { conversation: binding.conversation, head: binding.inboxHead, session:binding.sessionId },
     });
     if (!Array.isArray(response.messages)) throw new Error(`Нет связи с очередью Minecraft${response.error ? ` (${response.error})` : ''}.`);
     return {prompts:response.messages, gesture:response.gesture};
@@ -57,7 +58,8 @@ export async function createChatSync(client: Client, reportError: (error: string
 
   async function signal(binding: Binding, role: 'start' | 'stop') {
     const reply = await minecraftRequest<{ delivered?: boolean }>(client, {
-      port: binding.port, chat: { conversationId: binding.conversation, player: binding.player, role, botId: binding.botId, remember: binding.remember },
+      port: binding.port, chat: { conversationId: binding.conversation, player: binding.player, role, botId: binding.botId, remember: binding.remember,
+        sessionId:binding.sessionId, actorId:binding.actorId, motion:role==='start' ? traits(binding.motion) : undefined },
     });
     if (!reply.delivered) throw new Error('Не удалось подключить чат Rinko.');
   }
@@ -65,6 +67,11 @@ export async function createChatSync(client: Client, reportError: (error: string
   async function poll(current: NonNullable<typeof session>) {
     const binding = current.binding;
     const errors: string[] = [];
+    // A provider can take longer than the 20 s lease. Renew during long
+    // execution.observe calls without starting a second consumer of /rin.
+    const keepAlive=binding.sessionId ? setInterval(()=>{
+      if (session===current) void inbox(binding).catch(()=>{});
+    },8000) : undefined;
     try {
       const {prompts, gesture} = await inbox(binding);
       if (receive && session === current) {
@@ -91,6 +98,7 @@ export async function createChatSync(client: Client, reportError: (error: string
     } catch (error) {
       errors.push(message(error));
     }
+    finally { clearInterval(keepAlive); }
     if (session !== current) return;
     try {
       const page = await chats.request<{ items: Entry[] }>(
@@ -100,10 +108,22 @@ export async function createChatSync(client: Client, reportError: (error: string
       for (const entry of page.items) {
         if (session !== current) return;
         if ((entry.message.role === 'assistant' || entry.message.role === 'user') && entry.message.text.trim()) {
+          const mine=entry.message.role==='assistant' && binding.actorId && entry.attribution?.actorId===binding.actorId;
+          let expression:Expression|undefined;
+          if (mine && entry.message.revision) {
+            const detail=await chats.request<{expression?:Expression}>('get-message',{
+              conversationId:binding.conversation,entryId:entry.entryId,messageId:entry.messageId,
+              expectedRevision:entry.message.revision,
+            },AbortSignal.timeout(2000)).catch(()=>undefined);
+            if (session!==current) return;
+            expression=detail?.expression;
+          }
           const response = await minecraftRequest<{ delivered?: boolean; error?: string }>(client, {
             port: binding.port,
             chat: {
               conversationId: binding.conversation, messageId: entry.messageId,
+              sessionId:binding.sessionId, actorId:entry.attribution?.actorId,
+              cue:mine ? reaction(entry.message.text,expression) : undefined,
               role: entry.message.role, botId: binding.botId, promptId: current.echoes.get(entry.messageId),
               player: binding.player, character: entry.attribution?.name || (entry.message.role === 'user'
                 ? binding.player : current.character), text: entry.message.text,
@@ -148,10 +168,13 @@ export async function createChatSync(client: Client, reportError: (error: string
       )).card.name;
       const same = previous?.conversation === link.conversation && previous.player === link.player && previous.port === link.port;
       const binding: Binding = {
+        sessionId:RINTAWA_DEV && link.actorId ? crypto.randomUUID() : undefined,
         ...link, cursor: (RINTAWA_DEV ? recent.conversation.lastEntryId : recent.head) ?? '',
         inboxHead: same ? previous.inboxHead : '',
         receipt: same ? previous.receipt : undefined,
       };
+      if (binding.actorId && !binding.motion && same && previous.botId===binding.botId && previous.actorId===binding.actorId)
+        binding.motion=previous.motion;
       if (!binding.receipt) {
         const queue = await minecraftRequest<{ messages?: Prompt[]; error?: string }>(client, {
           port: link.port, inbox: link.player,

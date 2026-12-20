@@ -1,7 +1,7 @@
 import type { Client } from '@rintawa/bridge';
 import { BridgeError } from '@rintawa/bridge';
 import { DomainClient, DomainError } from '@rintawa/domain';
-import { ExecutionAdmissionUnknown, ExecutionClient, type ExecutionOperation } from '../references/rtwKit-81ffdcb/web/domain/src/execution';
+import { ExecutionAdmissionUnknown, ExecutionClient, type ExecutionOperation } from '../references/rtwKit-e4912ac/web/domain/src/execution';
 import profile from './dev-profile.json';
 
 export type Prompt = { id: string; text: string };
@@ -92,7 +92,7 @@ export function createDevInbox(client: Client, chats: DomainClient) {
       await checkpoint(receipt);
       const profileId = actorId && config.profileId === profile.stockProfileId ? profile.profileId : config.profileId;
       operation = await execution.begin(profileId, config.inputSchema, {
-        config: config.config,
+        config: profileId===profile.profileId ? {...config.config,characterExpressions:true} : config.config,
         request: {
           conversationId: conversation, trigger: { kind: 'message', messageId: receipt.messageId },
           ...(profileId === profile.profileId && actorId ? { minecraftActor: actorId } : {}),
@@ -166,7 +166,7 @@ export function createReactions(client: Client, chats: DomainClient) {
       signal.throwIfAborted();
       next = performance.now() + 20000;
       const operation = await execution.begin(profile.profileId,cfg.inputSchema,{
-        config:{...cfg.config,maxOutputs:1,allowUnattributed:false,context:[...cfg.config.context.filter(c => c.binding !== "events"),{
+        config:{...cfg.config,characterExpressions:true,maxOutputs:1,allowUnattributed:false,context:[...cfg.config.context.filter(c => c.binding !== "events"),{
           binding:'events',phase:'output',required:true,budgetBytes:8192,
           projection:{capture:false,subjects:true,contextRefs:false,relatedRefs:false,history:false},
         }]},

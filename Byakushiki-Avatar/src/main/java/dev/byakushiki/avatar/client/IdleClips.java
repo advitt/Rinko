@@ -162,7 +162,7 @@ final class IdleClips {
             strength=.78f+random.nextFloat()*.22f;
         }
 
-        Pose sample(double now,String blocked,boolean carrying) {
+        Pose sample(double now,String blocked,boolean carrying,MotionProfile profile,float room) {
             double dt=now-last;
             last=now;
             reason=blocked;
@@ -172,7 +172,7 @@ final class IdleClips {
                 clip=requested;
                 requested=null;
                 start=now;
-                rate=1;
+                rate=profile.tempo();
                 manual=true;
                 strength=1;
                 side=1;
@@ -186,16 +186,27 @@ final class IdleClips {
             }
             if (clip==null || (now-start)*rate>=clip.duration) {
                 if (!available) { clip=null; return Pose.NONE; }
-                start=clip==null ? now+4+random.nextDouble()*4 :
-                        start+clip.duration/rate+9+random.nextDouble()*9;
+                start=clip==null ? now+(4+random.nextDouble()*4)*profile.pause() :
+                        start+clip.duration/rate+(9+random.nextDouble()*9)*profile.pause();
                 choose(carrying);
+                rate*=profile.tempo();
             }
-            if (!manual && carrying && (clip==HAND || clip==STRETCH) && previous!=clip) choose(true);
+            if (!manual && carrying && (clip==HAND || clip==STRETCH) && previous!=clip) {
+                choose(true);
+                rate*=profile.tempo();
+            }
             if (now<start) return Pose.NONE;
             previous=clip;
             double t=(now-start)*rate;
             float w=weight*weight*(3-2*weight);
-            return clip.pose(t,w*strength,side);
+            float amplitude=Math.min(clip==STRETCH ? 1.06f : 1.25f,strength*profile.amplitude());
+            if (manual || room>=1) return clip.pose(t,w*amplitude,side);
+            // Keep the hands and glance visible without leaning into the visitor.
+            var pose=clip.pose(t,w*amplitude*(.6f+.4f*room),side);
+            var waist=pose.waist();
+            if (waist.pitch()>=0) return pose;
+            return new Pose(new Rotation(waist.pitch()*room,waist.yaw(),waist.roll()),
+                    pose.head(),pose.left(),pose.right());
         }
     }
 }

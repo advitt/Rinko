@@ -32,6 +32,8 @@ public final class BotModels {
     private final Path settings;
     private final Map<String,String> automatic = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Properties assignments = new Properties();
+    private final Properties styles = new Properties();
+    private static final List<String> MOODS=List.of("happy","fear","angry","clear");
     private final Map<String,Loaded> active = new HashMap<>();
     private static final Map<AbstractClientPlayerEntity,AvatarState> states = new WeakHashMap<>();
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger("Byakushiki/Models");
@@ -61,6 +63,16 @@ public final class BotModels {
         return owner(player).integration;
     }
 
+    static MotionProfile motion(AbstractClientPlayerEntity player) {
+        var models=owner(player);
+        var linked=models.integration.linkedMotion(player.getUuid());
+        if (linked!=null) return linked;
+        var preset=MotionProfile.PRESETS.get(models.styles.getProperty(player.getGameProfile().getName(),"auto"));
+        return preset!=null ? preset : models.integration.motion(player.getUuid());
+    }
+
+    private Path stylePath() { return settings.resolveSibling("motion.properties"); }
+
     private record Loaded(Rig rig, List<Identifier> textures,Set<String> hidden) {
         void close() {
             textures.forEach(MinecraftClient.getInstance().getTextureManager()::destroyTexture);
@@ -89,6 +101,15 @@ public final class BotModels {
                         return 1;
                     }))
                     .then(literal("reload").executes(c -> reload(c.getSource())))
+                    .then(literal("motion").then(argument("bot",name)
+                            .executes(c -> control(c,"motion",null))
+                            .then(argument("preset",StringArgumentType.word())
+                                    .suggests((c,b) -> CommandSource.suggestMatching(List.of("auto","balanced","calm","energetic","shy"),b))
+                                    .executes(c -> control(c,"motion",StringArgumentType.getString(c,"preset"))))))
+                    .then(literal("mood").then(argument("bot",name)
+                            .then(argument("emotion",StringArgumentType.word())
+                                    .suggests((c,b) -> CommandSource.suggestMatching(MOODS,b))
+                                    .executes(c -> control(c,"mood",StringArgumentType.getString(c,"emotion"))))))
                     .then(literal("idle").then(argument("bot",name)
                             .executes(c -> control(c,"idle",null))
                             .then(argument("gesture",StringArgumentType.word())
@@ -163,9 +184,40 @@ public final class BotModels {
         String name=player.getGameProfile().getName();
         double now=(player.age+(double)src.getClient().getRenderTickCounter().getTickDelta(false))/20.0;
         var bedrock=target.rig().bedrock();
-        if (action.equals("idle")) {
+        if (action.equals("motion")) {
+            if (value!=null) {
+                if (!value.equals("auto") && !MotionProfile.PRESETS.containsKey(value)) {
+                    src.sendError(Text.literal("Доступны auto, balanced, calm, energetic, shy"));
+                    return 0;
+                }
+                Properties next=new Properties();
+                next.putAll(styles);
+                if (value.equals("auto")) next.remove(name); else next.setProperty(name,value);
+                try (var writer=Files.newBufferedWriter(stylePath())) {
+                    next.store(writer,"Motion presets by bot name");
+                } catch (IOException e) { return error(src,e); }
+                styles.clear();
+                styles.putAll(next);
+            }
+            var profile=motion(player);
+            src.sendFeedback(Text.literal(String.format(Locale.ROOT,
+                    "%s → %s · энергия %.2f · застенчивость %.2f · выразительность %.2f · уверенность %.2f",
+                    name,integration.linkedMotion(player.getUuid())!=null ? "Rintawa" : styles.getProperty(name,"auto"),profile.energy(),profile.shyness(),
+                    profile.expressiveness(),profile.confidence())));
+            return 1;
+        }
+        if (action.equals("idle") || action.equals("mood")) {
             var idle=bedrock==null ? state(player,target.rig()).idle :
                     BedrockEntityRenderer.idle(player.getUuid(),bedrock);
+            if (action.equals("mood")) {
+                if (!MOODS.contains(value)) {
+                    src.sendError(Text.literal("Доступны "+String.join(", ",MOODS)));
+                    return 0;
+                }
+                idle.style.preview(value.equals("clear") ? "" : value,now);
+                src.sendFeedback(Text.literal(name+" → "+(value.equals("clear")?"эмоция сброшена":value+" · 4 с")));
+                return 1;
+            }
             src.sendFeedback(Text.literal(name+" → "+idle.control(value)));
             return 1;
         }
@@ -251,10 +303,15 @@ public final class BotModels {
         active.clear();
         dev.byakushiki.avatar.client.model.BedrockEntityRenderer.clearStates();
         assignments.clear();
+        styles.clear();
     }
 
     private int reload(FabricClientCommandSource src) {
         clearCache();
+        if (Files.isRegularFile(stylePath())) {
+            try (var in=Files.newBufferedReader(stylePath())) { styles.load(in); }
+            catch (IOException | IllegalArgumentException e) { error(src,e); }
+        }
         if (Files.isRegularFile(settings)) {
             try (var in = Files.newBufferedReader(settings)) {
                 assignments.load(in);
@@ -372,17 +429,6 @@ public final class BotModels {
         return loaded==null ? null : loaded.rig.bedrock();
     }
 
-    public static float bodyYaw(AbstractClientPlayerEntity player,float yaw,float delta) {
-        var loaded=assigned(player);
-        if (loaded==null || loaded.rig.bedrock()!=null) return yaw;
-        var state=state(player,loaded.rig);
-        float head=net.minecraft.util.math.MathHelper.lerpAngleDegrees(delta,player.prevHeadYaw,player.headYaw);
-        boolean standing=player.getPose()==net.minecraft.entity.EntityPose.STANDING && !player.hasVehicle()
-                && player.limbAnimator.getSpeed(delta)<.08f;
-        state.visualBodyYaw=state.bodyTurn.sample((player.age+(double)delta)/20,yaw,head,standing);
-        return state.visualBodyYaw;
-    }
-
     public static void beginRender(AbstractClientPlayerEntity player) {
         var state=states.get(player);
         if (state!=null) state.hands.clear();
@@ -411,6 +457,8 @@ public final class BotModels {
         if (bot==null) return false;
         float delta=MinecraftClient.getInstance().getRenderTickCounter().getTickDelta(false);
         double seconds=(player.age+(double)delta)/20;
+        var look=dev.tungstenbot.client.BotLook.sample(player,delta);
+        if (look==null) return false;
         var state=state(player,loaded.rig);
         var position=player.getLerpedPos(delta);
         state.heldArm=HandLink.occupied(player);
@@ -422,22 +470,19 @@ public final class BotModels {
         var actionHand=player.isUsingItem() ? player.getActiveHand() : player.preferredHand;
         var actionArm=actionHand==net.minecraft.util.Hand.OFF_HAND ? player.getMainArm().getOpposite() : player.getMainArm();
         state.interaction=InteractionPose.get(player);
-        state.mixer.inputs(state.interaction.emotion().isEmpty()
-                        ? integration(player).emotion(player.getUuid(),player.getWorld().getTime())
-                        : state.interaction.emotion(),
+        String mood=state.idle.observe(player,look,delta);
+        state.mixer.inputs(state.interaction.emotion().isEmpty() ? mood : state.interaction.emotion(),
                 player.isUsingItem(),player.handSwinging,actionHand==net.minecraft.util.Hand.OFF_HAND,
                 actionArm==net.minecraft.util.Arm.LEFT);
         state.advance(new AvatarPhysics.Input(seconds,position.x,position.y,position.z,
-                state.visualBodyYaw,
-                net.minecraft.util.math.MathHelper.lerpAngleDegrees(delta,player.prevHeadYaw,player.headYaw)
-                        +(state.interaction.pet()==null?0:state.interaction.pet().yaw()),
-                player.getPitch(delta)+(state.interaction.pet()==null?0:state.interaction.pet().pitch()),(float)Math.toDegrees(-pose.leftLeg.pitch),(float)Math.toDegrees(-pose.rightLeg.pitch),
+                look.body(),look.head()+(state.interaction.pet()==null?0:state.interaction.pet().yaw()),
+                look.pitch()+(state.interaction.pet()==null?0:state.interaction.pet().pitch()),(float)Math.toDegrees(-pose.leftLeg.pitch),(float)Math.toDegrees(-pose.rightLeg.pitch),
                 player.isInSneakingPose(),player.isSwimming()));
         boolean grounded=player.isOnGround() || bot.isOnGround();
         AvatarRenderer.render(loaded.rig,loaded.textures,pose,matrices,buffers,light,overlay,color,new AvatarRenderer.Motion((float)seconds,
                 grounded && !player.hasVehicle()
                         ? Math.clamp(player.limbAnimator.getSpeed(delta)*3f,0f,1f) : -1f, player.isSprinting(),
-                bot.attention().gazeX(), bot.attention().gazeY(),player.getPose().name(),player.hasVehicle(),
+                look.gazeX(),look.gazeY(),player.getPose().name(),player.hasVehicle(),
                 !grounded && !player.isSwimming() && !player.hasVehicle()),state);
         return true;
     }

@@ -9,6 +9,10 @@ public interface AvatarIntegration {
     String id();
     String modelCommand();
     String emotion(UUID bot, long tick);
+    default MotionProfile motion(UUID bot) { return MotionProfile.BALANCED; }
+    default MotionProfile linkedMotion(UUID bot) { return null; }
+    default float intensity(UUID bot) { return 1; }
+    default boolean avertGaze(UUID bot) { return false; }
     default String profile(UUID bot) { return null; }
     default boolean automaticModels() { return false; }
     default int expression(UUID bot) { return 0; }

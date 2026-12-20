@@ -2,7 +2,7 @@ package dev.byakushiki.avatar.client.model;
 
 import dev.byakushiki.avatar.client.HandAnchors;
 import dev.byakushiki.avatar.client.IdleMotion;
-import dev.byakushiki.avatar.client.BodyTurn;
+import dev.tungstenbot.client.BotLook;
 import dev.byakushiki.avatar.client.InteractionPose;
 import net.minecraft.util.Arm;
 import dev.byakushiki.avatar.client.HandLink;
@@ -85,7 +85,6 @@ public final class BedrockEntityRenderer {
 
     private static final class AnimRuntimeState {
         final IdleMotion idle;
-        final BodyTurn bodyTurn=new BodyTurn();
         AnimRuntimeState(UUID uuid) { idle=new IdleMotion(uuid.hashCode()); }
         final MolangEvaluator.Context molang = new MolangEvaluator.Context();
         final Map<String, BonePose> poses = new HashMap<>();
@@ -141,11 +140,12 @@ public final class BedrockEntityRenderer {
         AnimRuntimeState state=runtime(entity.getUuid(),model);
         state.molang.vars.put("v.exp", (double) expressionId);
 
-        float bodyYaw = MathHelper.lerpAngleDegrees(tickDelta, entity.prevBodyYaw, entity.bodyYaw);
+        var look=BotLook.sample(entity,tickDelta);
+        if (look==null) return;
+        float bodyYaw=look.body();
         double nowSec = (entity.age + (double)tickDelta) / 20.0;
-        float headYaw=MathHelper.lerpAngleDegrees(tickDelta,entity.prevHeadYaw,entity.headYaw);
-        bodyYaw=state.bodyTurn.sample(nowSec,bodyYaw,headYaw,entity.getPose()==net.minecraft.entity.EntityPose.STANDING
-                && !entity.hasVehicle() && entity.limbAnimator.getSpeed(tickDelta)<.08f);
+        float headYaw=look.head();
+        String mood=state.idle.observe(entity,look,tickDelta);
         state.idle.turning(nowSec,bodyYaw,headYaw);
         double dt = Math.max(0.001, nowSec - state.prevTimeSec);
         double yawSpeed = Float.isNaN(state.prevBodyYaw) ? 0.0 : MathHelper.wrapDegrees(bodyYaw - state.prevBodyYaw) / dt;
@@ -195,6 +195,7 @@ public final class BedrockEntityRenderer {
 
         state.molang.updateFromEntity(entity, tickDelta, globalTimeSec, yawSpeed);
         state.molang.headYaw=MathHelper.wrapDegrees(headYaw-bodyYaw);
+        state.molang.headPitch=look.pitch();
 
         // Evaluate base motion animation first so molang3 sets v.s/v.f for physics pre_parallel2
         if (!mainAnimName.isEmpty()) {
@@ -204,7 +205,7 @@ public final class BedrockEntityRenderer {
                 applyAnimation(mainDef, state.molang, state.poses, false);
             }
         } else {
-            applyProceduralFallback(entity, tickDelta, state.poses,bodyYaw);
+            applyProceduralFallback(entity,tickDelta,state.poses,look);
         }
 
         // Apply pre_parallel layers (ear wiggle, hair/tail physics, blinking, background hiding)
@@ -270,7 +271,7 @@ public final class BedrockEntityRenderer {
                 && (mainAnimName.isEmpty() || mainAnimName.equals("idle"));
         float walk=entity.limbAnimator.getSpeed(tickDelta)*3;
         var idle=state.idle.sample(nowSec,resting ? 1-Math.max(0,walk-.12f)/.88f : 0,mainAnimName.equals("idle"),
-                !resting ? "действие или смена позы" : expressionId!=0 ? "эмоция" : null,
+                !resting ? "действие или смена позы" : expressionId!=0 || !mood.isEmpty() && !mood.equals("neutral") ? "эмоция" : null,
                 !entity.getMainHandStack().isEmpty() || !entity.getOffHandStack().isEmpty());
         dev.byakushiki.avatar.client.HandLink.begin(entity,matrices);
         // Render geometry tree
@@ -657,10 +658,9 @@ public final class BedrockEntityRenderer {
             pose.rotX-=55*(float)Math.sin(Math.PI*entity.getHandSwingProgress(delta));
     }
 
-    private static void applyProceduralFallback(AbstractClientPlayerEntity entity, float tickDelta, Map<String, BonePose> poses,float bodyYaw) {
-        float headYaw = MathHelper.lerpAngleDegrees(tickDelta, entity.prevHeadYaw, entity.headYaw);
-        float pitch = MathHelper.lerp(tickDelta, entity.prevPitch, entity.getPitch());
-        float yawDelta = MathHelper.wrapDegrees(headYaw - bodyYaw);
+    private static void applyProceduralFallback(AbstractClientPlayerEntity entity,float tickDelta,Map<String,BonePose> poses,BotLook.Frame look) {
+        float pitch=look.pitch();
+        float yawDelta=MathHelper.wrapDegrees(look.head()-look.body());
 
         BonePose head = poses.getOrDefault("Head",poses.get("head"));
         if (head != null) {

@@ -10,9 +10,10 @@ import tempfile
 import tomllib
 import uuid
 from zipfile import ZIP_DEFLATED, ZipFile
+from chat_admission import enable_expressions
 
 root = Path(__file__).resolve().parent
-stock = root.parent / "references/rtwKit-81ffdcb/native-dev-artifacts/TextRoleplay.rtw"
+stock = root.parent / "references/rtwKit-e4912ac/native-dev-artifacts/TextRoleplay.rtw"
 build = root / "build/dev"
 package = build / "minecraft.rtw"
 output = build / "text-roleplay-minecraft-dev.rtw"
@@ -81,6 +82,8 @@ def update_admissions(database):
         ).fetchall()
         [(item, value)] = rows
         acl = json.loads(value)
+        if name == "rintawa.chat.admission":
+            enable_expressions(acl, "execution")
         acl["entries"].append({
             "subject": {"instanceId": "minecraft", "componentId": "panel"},
             "operations": operations,
@@ -100,6 +103,10 @@ def add_minecraft_profile(database):
         (stock_id, key),
     ).fetchone()
     profile = json.loads(data)
+    # Keep ordinary Chat on its original output contract. Only the Minecraft
+    # profile asks for structured character replies.
+    output = next(b for b in profile["bindings"] if b["key"] == "output")
+    output.update(operations=["publish-expression"], inputSchema="rintawa.output.expression@1")
     if sum(b["key"] == "events" for b in profile["bindings"]) != 1:
         raise ValueError("Rebuild TextRoleplay.rtw with --events")
     for binding in profile_spec["bindings"]:

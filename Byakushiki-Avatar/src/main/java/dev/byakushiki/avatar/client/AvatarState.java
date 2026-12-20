@@ -20,8 +20,6 @@ final class AvatarState {
     final Map<String,Integer> outfits=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     boolean glow;
     final IdleMotion idle;
-    final BodyTurn bodyTurn=new BodyTurn();
-    float visualBodyYaw;
     private int primary=-1;
     private int replacement=-1;
     private PoseTrack selected;
