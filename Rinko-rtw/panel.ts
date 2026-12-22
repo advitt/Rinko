@@ -99,6 +99,7 @@ async function startPanel() {
   let actorLoading = false;
   let autoActor: Actor | undefined;
   let manualChat = '', manualBot = '', manualPlayer = '';
+  let replacement = '';
 
   async function listChats() {
     const items: Row[] = [];
@@ -169,9 +170,9 @@ async function startPanel() {
     else if (!player.value) message = 'Выбери своего игрока.';
     else if (actorLoading) message = 'Загрузка участников…';
     else if (RINTAWA_DEV && !chatOnly && !selectedActor()) message = 'Выбери персонажа или режим «Только переписка».';
+    else if (replacement && remember.checked) message = 'При подключении прежняя привязка в этом мире будет заменена.';
     else if (chatOnly) message = 'Только переписка. Игровые задания и реакции отключены.';
-    else if (bot.boundConversation === conversations.value) message = 'Этот чат уже привязан к боту в текущем мире.';
-    else if (bot.boundConversation && remember.checked) message = 'При подключении сохранённый чат бота будет заменён.';
+    else if (bot.boundConversation === conversations.value) message = 'Бот и чат уже сохранены. Отвязать — /rin-unbind.';
     hint.textContent = message;
     state(ready ? 'Готово к подключению' : permission ? 'Нужен доступ' : game ? 'Настройка подключения' : 'Нет связи с игрой',
           ready ? 'online' : !game && !permission ? 'error' : '');
@@ -227,6 +228,14 @@ async function startPanel() {
     })), chat, rows.length ? 'Выбери чат' : 'Нет чатов');
     options(bots, available.map(b => ({id: b.id, label: b.name})), bot?.id ?? '',
       permission ? 'Нужен доступ к игре' : !game ? 'Нет связи' : available.length ? 'Выбери бота' : 'Нет ботов');
+    // A Minecraft save has one companion. Never carry consent to replace it to another pair.
+    const saved = available.find(b => b.boundConversation);
+    const same = !!saved && saved.id === bots.value && saved.boundConversation === conversations.value;
+    const conflict = saved && !same ? [saved.id, saved.boundConversation, bots.value, conversations.value].join('/') : '';
+    if (replacement !== conflict) remember.checked = !conflict;
+    replacement = conflict;
+    element('remember-setting').hidden = same;
+    element('remember-title').textContent = conflict ? 'Заменить привязку в этом мире' : 'Запомнить бота и чат';
     const names = game?.players ?? [];
     options(player, names.map(id => ({id, label: id})), manualPlayer || (names.length === 1 ? names[0] : ''), 'Выбери игрока');
     element('player-setting').hidden = names.length < 2;
@@ -291,7 +300,8 @@ async function startPanel() {
       }
       if (!bot || !conversation || !player.value || (RINTAWA_DEV && executor.value !== '' && !actorId)) return;
       const link = {port: target, conversation, botId: bot.id, player: player.value, actorId,
-        motion: actorId ? motion.value : undefined, remember: remember.checked, reactions: !!actorId && reactions.checked};
+        motion: actorId ? motion.value : undefined, remember: remember.checked && bot.boundConversation !== conversation,
+        reactions: !!actorId && reactions.checked};
       if (!RINTAWA_DEV || actorId) await actions.start(link);
       const chat = await sync.start(link);
       running = true;
@@ -299,11 +309,11 @@ async function startPanel() {
       const info: [string, string][] = [['Чат', chat.title], ['Бот', bot.name], ['Игрок', link.player]];
       if (RINTAWA_DEV) info.splice(1, 0, ['Персонаж', actorId ?
         executor.selectedOptions[0].text.replace(/ · авто$/, '') : 'Только переписка']);
-      if (link.remember || bot.boundConversation === conversation) info.push(['Привязка', 'Сохранена в мире']);
-      if (link.reactions) info.push(['Поглаживания', 'Реакции включены']);
+      if (chat.remembered || bot.boundConversation === conversation) info.push(['Привязка', 'Сохранена в мире']);
+      else if (link.remember) info.push(['Привязка', 'Только на этот сеанс']);
+      if (link.reactions) info.push(['Реакции на действия игрока', 'Включены']);
       summary(info);
       report('actors', '');
-      remember.checked = false;
       element<HTMLDetailsElement>('settings').open = false;
       if (actorId && !game.controlEnabled) report('control', 'Чат работает. Управление ботом выключено на сервере.');
     } catch (error) {

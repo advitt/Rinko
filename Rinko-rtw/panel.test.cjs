@@ -37,6 +37,8 @@ function host() {
       }
       if (arg.active_chat) return reply({chat: {conversation:'a', title: mock.title.a}});
       if (arg.chat && mock.offlinePlayer) return reply({error:'player-offline'});
+      if (arg.chat?.role === 'start' && arg.chat.remember && mock.noWorldSave)
+        return reply({error:'binding-unavailable'});
       if (arg.chat) { mock.sent.push(arg.chat); return reply({delivered: true}); }
       if (arg.inbox) return reply({messages: []});
       if (arg.tools) return reply({tools: [{name:'get_bot_state', enabled:true, description:'State',
@@ -119,13 +121,22 @@ async function test(page) {
   await page.evaluate(() => window.setTheme('light'));
   await page.setViewportSize({width:320,height:680});
   await page.click('summary');
+  assert.match(await label('reactions-setting'), /Реакции на действия игрока/);
+  assert.equal(await page.isChecked('#reactions'), false);
+  assert.equal(await page.isChecked('#remember'), true);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({path:'build/dev/mobile.png', fullPage:true});
+  await page.check('#reactions');
   await click('toggle');
   assert.equal(await label('status'), 'Подключено', await label('errors'));
+  assert.match(await label('connection-detail'), /Реакции на действия игрока/);
+  assert.equal(await page.evaluate(() => mock.sent[0].remember), true);
   assert.equal(await page.evaluate(() => mock.sent[0].actorId), 'Юки');
   assert.equal(await page.evaluate(() => mock.approvals[0].bot), 'yuki');
   await click('toggle');
+  assert.equal(await page.isChecked('#remember'), true);
+  await page.click('summary');
+  await page.uncheck('#remember');
   await select('conversation', 'c');
   assert.ok(await page.isDisabled('#toggle'));
   await select('executor', '');
@@ -133,6 +144,8 @@ async function test(page) {
   await click('toggle');
   assert.equal(await label('status'), 'Подключено');
   assert.equal(await page.evaluate(() => mock.sent.at(-1).actorId), undefined);
+  assert.equal(await page.evaluate(() => mock.sent.at(-1).remember), false);
+  assert.doesNotMatch(await label('connection-detail'), /Реакции/);
   assert.equal(await page.evaluate(() => mock.approvals.length), 1);
   await click('toggle');
   await page.evaluate(() => { mock.bots.pop(); });
@@ -154,6 +167,8 @@ async function test(page) {
   await click('toggle');
   assert.equal(await value('conversation'), 'c');
   assert.equal(await value('bots'), 'rin');
+  assert.equal(await page.isChecked('#remember'), false);
+  assert.match(await label('remember-title'), /Заменить привязку/);
   assert.equal(await page.evaluate(() => mock.sent.length), 4);
   await page.evaluate(() => { mock.players = ['Alex', 'Sam']; });
   await click('refresh');
@@ -161,6 +176,7 @@ async function test(page) {
   assert.ok(await page.isDisabled('#toggle'));
   await select('player', 'Sam');
   await select('conversation', 'a');
+  assert.ok(await page.isHidden('#remember-setting'));
   await select('executor', 'Юки');
   await click('refresh');
   assert.equal(await value('executor'), 'Юки');
@@ -173,6 +189,31 @@ async function test(page) {
   await click('toggle');
   assert.equal(await page.evaluate(() => mock.sent.at(-1).player), 'Sam');
   assert.equal(await page.evaluate(() => mock.sent.at(-1).actorId), 'Юки');
+  assert.equal(await page.evaluate(() => mock.sent.at(-1).remember), false);
+  assert.match(await label('connection-detail'), /Сохранена в мире/);
+  await click('toggle');
+  // Selecting a different bot must not replace the world's only saved pair silently.
+  await page.evaluate(() => { mock.bots.push({id:'yuki', name:'Юки'}); });
+  await click('refresh');
+  await select('bots', 'yuki');
+  await page.click('summary');
+  assert.equal(await page.isChecked('#remember'), false);
+  await page.check('#remember');
+  assert.match(await label('hint'), /будет заменена/);
+  await click('refresh');
+  assert.equal(await page.isChecked('#remember'), true);
+  await select('conversation', 'b');
+  assert.equal(await page.isChecked('#remember'), false);
+  await page.check('#remember');
+  await click('toggle');
+  assert.equal(await page.evaluate(() => mock.sent.at(-1).remember), true);
+  await click('toggle');
+  await page.evaluate(() => { delete mock.bots[0].boundConversation; mock.noWorldSave = true; });
+  await click('refresh');
+  await click('toggle');
+  assert.equal(await label('status'), 'Подключено');
+  assert.match(await label('connection-detail'), /Только на этот сеанс/);
+  assert.equal(await page.evaluate(() => mock.sent.at(-1).remember), false);
   await click('toggle');
   assert.deepEqual(errors, []);
   console.log('Minecraft panel OK');

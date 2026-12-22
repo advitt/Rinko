@@ -467,6 +467,9 @@ impl Probe {
         if matches!(self.kind, Kind::Chat) && self.status == Some(409) {
             return Err("player-offline");
         }
+        if matches!(self.kind, Kind::Chat) && self.status == Some(422) {
+            return Err("binding-unavailable");
+        }
         if self.status != Some(200) {
             return Err("unexpected-http-status");
         }

@@ -56,15 +56,19 @@ export async function createChatSync(client: Client, reportError: (error: string
     return {prompts:response.messages, gesture:response.gesture};
   }
 
-  async function signal(binding: Binding, role: 'start' | 'stop') {
+  async function signal(binding: Binding, role: 'start' | 'stop'): Promise<void> {
     const reply = await minecraftRequest<{ delivered?: boolean; error?: string }>(client, {
       port: binding.port, chat: { conversationId: binding.conversation, player: binding.player, role, botId: binding.botId, remember: binding.remember,
         sessionId:binding.sessionId, actorId:binding.actorId, motion:role==='start' ? traits(binding.motion) : undefined },
     });
     if (reply.error === 'player-offline') throw new Error('Игрок вышел из мира. Обнови список игроков.');
-    if (!reply.delivered) throw new Error(binding.remember && role === 'start'
-      ? 'Не удалось сохранить привязку. Проверь бота в одиночном мире или отключи запоминание.'
-      : 'Не удалось подключить чат Rinko. Проверь связь и повтори попытку.');
+    // The mod returns 422 before opening the session if it cannot save a companion.
+    // Retry once without saving, never after a timeout or an ambiguous delivery.
+    if (role === 'start' && binding.remember && reply.error === 'binding-unavailable') {
+      binding.remember = false;
+      return signal(binding, role);
+    }
+    if (!reply.delivered) throw new Error('Не удалось подключить чат Rinko. Проверь связь и повтори попытку.');
   }
 
   async function poll(current: NonNullable<typeof session>) {
@@ -202,7 +206,7 @@ export async function createChatSync(client: Client, reportError: (error: string
       const current = { binding, character, react: RINTAWA_DEV && link.reactions ? createReactions(client,chats) : undefined, abort: new AbortController(), echoes: new Map<string, string>() };
       session = current;
       currentSchedule(current);
-      return { title: recent.conversation.title, character };
+      return { title: recent.conversation.title, character, remembered: binding.remember };
     },
     async stop() {
       const current = session;
