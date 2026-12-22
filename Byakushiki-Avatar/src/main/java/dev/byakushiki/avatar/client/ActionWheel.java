@@ -25,6 +25,7 @@ import org.lwjgl.glfw.GLFW;
 
 public final class ActionWheel extends BaseOwoScreen<StackLayout> {
     private final AvatarIntegration integration;
+    private final boolean hugSector;
     private static KeyBinding key;
     private static final String[] LABELS={"Дать пять","Погладить","Взять за руку","Поговорить"};
     private final AbstractClientPlayerEntity target;
@@ -35,6 +36,7 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
 
     static void register(String mod) {
         Petting.register();
+        HugScreen.register();
         HandLink.register();
         key=KeyBindingHelper.registerKeyBinding(new KeyBinding("key."+mod+".actions",
                 InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_G,"key.categories.gameplay"));
@@ -44,8 +46,10 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
             BotModels.tick(mc);
             while (key.wasPressed()) {
                 if (mc.currentScreen!=null || mc.player==null || mc.getServer()==null) continue;
-                if (mc.targetedEntity instanceof AbstractClientPlayerEntity p && valid(mc,p))
-                    mc.setScreen(new ActionWheel(p));
+                if (mc.targetedEntity instanceof AbstractClientPlayerEntity p && valid(mc,p)) {
+                    if(hasShiftDown()) HugScreen.open(mc,p);
+                    else mc.setScreen(new ActionWheel(p));
+                }
                 else mc.player.sendMessage(Text.literal("Наведи прицел на бота рядом"),true);
             }
         });
@@ -60,6 +64,7 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
         super(Text.literal("Действия"));
         this.target=target;
         integration=BotModels.integration(target);
+        hugSector=integration.hugInRightSector();
     }
     @Override public boolean shouldPause() { return false; }
     @Override public void tick() {
@@ -86,16 +91,12 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
     }
 
     @Override protected void build(StackLayout root) {
-        wheel=new WheelComponent(this::label,this::choose,integration.offersGift());
+        wheel=new WheelComponent(this::label,this::choose,hugSector);
         root.child(wheel);
     }
 
     private String label(int i) {
-        if (i==3 && integration.offersGift()) {
-            var held=client.player.getMainHandStack();
-            if (held.isEmpty()) return "Возьми подарок в руку";
-            return "Подарить 1 × "+textRenderer.trimToWidth(held.getName().getString(),110);
-        }
+        if (i==3 && hugSector) return "Обнять";
         if (i==2 && InteractionPose.holding(target)) return "Отпустить";
         return LABELS[i];
     }
@@ -143,8 +144,9 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
             }
             case 2 -> InteractionPose.toggle(target);
             case 3 -> {
-                if (integration.offersGift()) integration.gift(target);
-                else { dialogue(); return; }
+                if (hugSector) HugScreen.open(client,target);
+                else dialogue();
+                return;
             }
         }
         close();
@@ -154,6 +156,10 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
     @Override public boolean mouseClicked(double x,double y,int button) {
         if (button==1) { close(); return true; }
         if (pet!=null && button==0) { close(); return true; }
+        if (!hugSector && input==null && pet==null && button==0) {
+            var l=WheelLayout.fit(width,height);
+            if(Math.hypot(l.localX(x),l.localY(y))<=46) { HugScreen.open(client,target); return true; }
+        }
         return super.mouseClicked(x,y,button);
     }
     @Override public boolean keyPressed(int code,int scan,int mods) {
@@ -169,6 +175,10 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
             }
             return super.keyPressed(code,scan,mods);
         }
+        if (pet==null && code==GLFW.GLFW_KEY_R) {
+            HugScreen.open(client,target);
+            return true;
+        }
         if (key.matchesKey(code,scan)) { close(); return true; }
         if (code==GLFW.GLFW_KEY_RIGHT || code==GLFW.GLFW_KEY_LEFT) {
             wheel.step(code==GLFW.GLFW_KEY_RIGHT?1:-1);
@@ -181,5 +191,24 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
     @Override public void render(DrawContext c,int mx,int my,float delta) {
         if (pet!=null) return;
         super.render(c,mx,my,delta);
+        if(hugSector || input!=null) return;
+        var l=WheelLayout.fit(width,height);
+        int x=Math.round(l.centerX()),y=Math.round(l.centerY());
+        boolean hover=Math.hypot(l.localX(mx),l.localY(my))<=46;
+        int ink=hover?0xff24162d:0xfff4f0fb;
+        int tile=hover?0xffd1bcff:0xf3000000;
+        var matrix=c.getMatrices();
+        matrix.push();
+        matrix.translate(x,y,0);
+        float unit=l.scale()*3;
+        matrix.scale(unit,unit,1);
+        for(int row=-14;row<14;row++) {
+            int edge=(int)Math.round(Math.sqrt(196-(row+.5)*(row+.5)));
+            c.fill(-edge,row,edge,row+1,tile);
+        }
+        WheelComponent.hugIcon(c,ink);
+        matrix.pop();
+        if(hover || !wheel.captionVisible())
+            c.drawCenteredTextWithShadow(textRenderer,"R · Обнять",x,y-Math.round(64*l.scale())-10,0xfff0e2ff);
     }
 }

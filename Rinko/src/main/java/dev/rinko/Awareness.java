@@ -8,7 +8,6 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.text.Text;
 import dev.tungstenbot.api.BotInteractions;
 import dev.tungstenbot.api.BotPerception;
 
@@ -62,7 +61,7 @@ public final class Awareness {
     }
 
     public static void interact(MinecraftServer server,UUID playerId,String name,UUID id,String action,
-                                ItemStack offered,String appearance,String playerAppearance) {
+                                String appearance,String playerAppearance) {
         var player=server.getPlayerManager().getPlayer(playerId);
         var bot=BotManager.getBot(name);
         if (player==null || !server.isHost(player.getGameProfile()) || bot==null || !id.equals(bot.getUuid())
@@ -74,29 +73,16 @@ public final class Awareness {
         }
         if (action.equals("released")) a.holding=false;
         if (action.equals("petting_ended")) { a.petting=false; return; }
-        if (!action.equals("gift") && !BotInteractions.canInteract(player,bot)) return;
-        String detail="";
+        if (!BotInteractions.canInteract(player,bot)) return;
         boolean important=true;
         switch (action) {
-            case "gift" -> {
-                var result=BotInteractions.receiveGift(bot,player,offered,BotInteractions.GiftCost.ALWAYS);
-                if (result!=BotInteractions.GiftResult.ACCEPTED) {
-                    if (result==BotInteractions.GiftResult.ITEM_CHANGED)
-                        player.sendMessage(Text.literal("Возьми подарок в основную руку"),true);
-                    if (result==BotInteractions.GiftResult.FULL)
-                        player.sendMessage(Text.literal("У бота нет места для подарка"),true);
-                    return;
-                }
-                detail=Registries.ITEM.getId(offered.getItem()).toString();
-                player.sendMessage(Text.literal("Подарок для "+name+" · ").append(offered.getName()),true);
-            }
             case "holding_hands" -> a.holding=true;
             case "petted" -> a.petting=true;
             case "petting_rejected" -> a.petting=false;
             case "released","high_five" -> important=false;
             default -> { return; }
         }
-        a.moments.note(action,detail,important,server.getTicks());
+        a.moments.note(action,"",important,server.getTicks());
         Conversation.LOCAL.gesture(id,action,System.nanoTime());
     }
 

@@ -1,6 +1,7 @@
 package dev.byakushiki.avatar.client.model;
 
 import dev.byakushiki.avatar.client.HandAnchors;
+import dev.byakushiki.avatar.client.HugScreen;
 import dev.byakushiki.avatar.client.IdleMotion;
 import dev.tungstenbot.client.BotLook;
 import dev.byakushiki.avatar.client.InteractionPose;
@@ -194,8 +195,9 @@ public final class BedrockEntityRenderer {
         double globalTimeSec = nowSec;
 
         state.molang.updateFromEntity(entity, tickDelta, globalTimeSec, yawSpeed);
-        state.molang.headYaw=MathHelper.wrapDegrees(headYaw-bodyYaw);
-        state.molang.headPitch=look.pitch();
+        float tracking=1-HugScreen.paired(entity);
+        state.molang.headYaw=MathHelper.wrapDegrees(headYaw-bodyYaw)*tracking;
+        state.molang.headPitch=look.pitch()*tracking;
 
         // Evaluate base motion animation first so molang3 sets v.s/v.f for physics pre_parallel2
         if (!mainAnimName.isEmpty()) {
@@ -208,17 +210,25 @@ public final class BedrockEntityRenderer {
             applyProceduralFallback(entity,tickDelta,state.poses,look);
         }
 
+        var blink = model.animations.get("blink");
+        float closed=HugScreen.blink();
         // Apply pre_parallel layers (ear wiggle, hair/tail physics, blinking, background hiding)
         for (String name : PRE_PARALLELS) {
             BedrockModelData.AnimationDef pre = model.animations.get(name);
             if (pre != null) {
                 state.molang.animTime = computeAnimTime(pre, globalTimeSec);
+                // Some packs (Siya) have a separate looping eyelid layer, with
+                // the first closed key near the start and a long quiet interval.
+                if(closed>0 && blink==null && pre.bones.containsKey("RightEyelid")) {
+                    var lid=pre.bones.get("LeftEyelid");
+                    if(lid!=null && lid.scale!=null && lid.scale.keyframes.size()>=3)
+                        state.molang.animTime=closed*lid.scale.keyframes.get(1).time();
+                }
                 applyAnimation(pre, state.molang, state.poses, true);
             }
         }
 
-        var blink = model.animations.get("blink");
-        float blinkTime=blink==null ? -1 : state.idle.blink(nowSec,blink.length);
+        float blinkTime=blink==null ? -1 : closed>0 ? blink.length*.5f*closed : state.idle.blink(nowSec,blink.length);
         if (blinkTime>=0 && !entity.isSleeping() && state.manual.isEmpty() && !"blink".equals(mainAnimName)) {
             state.molang.animTime=blinkTime;
             applyAnimation(blink,state.molang,state.poses,true);
@@ -349,6 +359,19 @@ public final class BedrockEntityRenderer {
             applyBedrockRotation(matrices, bone.rotX, bone.rotY, bone.rotZ);
         }
 
+        if (HugScreen.tracking()) {
+            String key=HandAnchors.key(bone.name);
+            org.joml.Vector3f palm=null;
+            float elbow=0;
+            if(key.equals("leftarm") || key.equals("rightarm")) {
+                String prefix=key.equals("leftarm")?"Left":"Right";
+                var lower=child(bone,prefix+"ForeArm");
+                if(lower!=null) elbow=Math.clamp(bone.pivotY-lower.pivotY,2,9);
+                float length=lower==null?handLength(bone,prefix,10):elbow+handLength(lower,prefix,5.25f);
+                palm=new org.joml.Vector3f(0,-length,0);
+            }
+            HugScreen.bone(matrices,key,palm,elbow);
+        }
         if (petting && bone.name.equalsIgnoreCase("head"))
             dev.byakushiki.avatar.client.Petting.sampleHead(matrices,0,0,0);
         if (occupied!=null) {
@@ -436,7 +459,10 @@ public final class BedrockEntityRenderer {
 
         for (BedrockModelData.FaceQuad quad : cube.quads) {
             normalVec.set(quad.nx(), quad.ny(), quad.nz()).mul(normMat).normalize();
+            var surface=HugScreen.surface();
+            int corner=0;
             for (BedrockModelData.QuadVertex v : quad.vertices()) {
+                if(surface!=null && corner<4) surface.vertex(posMat,corner++,v.x(),v.y(),v.z());
                 if (head || hair) Petting.hairVertex(posMat,v.x(),v.y(),v.z(),hair);
                 if (hair) {
                     var p=Petting.compressed(posMat,v.x(),v.y(),v.z());
@@ -659,8 +685,9 @@ public final class BedrockEntityRenderer {
     }
 
     private static void applyProceduralFallback(AbstractClientPlayerEntity entity,float tickDelta,Map<String,BonePose> poses,BotLook.Frame look) {
-        float pitch=look.pitch();
-        float yawDelta=MathHelper.wrapDegrees(look.head()-look.body());
+        float tracking=1-HugScreen.paired(entity);
+        float pitch=look.pitch()*tracking;
+        float yawDelta=MathHelper.wrapDegrees(look.head()-look.body())*tracking;
 
         BonePose head = poses.getOrDefault("Head",poses.get("head"));
         if (head != null) {

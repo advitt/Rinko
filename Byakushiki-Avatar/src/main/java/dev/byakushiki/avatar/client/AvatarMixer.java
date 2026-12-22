@@ -100,7 +100,9 @@ final class AvatarMixer {
             } else if (channel.weight>0) {
                 boolean local=scripted || requested || track.clip()==Clip.CUSTOM;
                 float seconds=(local ? time-channel.start : time)*(control==null ? 1 : control.speed);
-                if (!local && track.clip()==Clip.BLINK) {
+                if (track.clip()==Clip.BLINK && HugScreen.blink()>0) {
+                    seconds=track.closedTime()*HugScreen.blink();
+                } else if (!local && track.clip()==Clip.BLINK) {
                     if (motion.pose().equals("SLEEPING") || frame.playback!=null) continue;
                     float speed=control==null ? 1 : control.speed;
                     if (speed<=0) continue;

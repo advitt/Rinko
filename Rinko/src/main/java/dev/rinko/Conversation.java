@@ -10,14 +10,21 @@ public final class Conversation {
     public record Line(UUID id,boolean mine,String name,String text,UUID bot,long received) {}
     private final ArrayList<Line> lines=new ArrayList<>();
     private volatile List<Line> view=List.of();
-    record Gesture(UUID id,UUID botId,UUID conversationId,String kind) {}
+    record Gesture(UUID id,UUID botId,UUID conversationId,String kind,String zone,String type,String result) {}
     private UUID conversation;
     private Gesture gesture;
     private long gestureTime;
 
     void gesture(UUID botId,String kind,long now) {
         if (!connected || !("petted".equals(kind) || "petting_rejected".equals(kind))) return;
-        gesture=new Gesture(UUID.randomUUID(),botId,conversation,kind);
+        gesture=new Gesture(UUID.randomUUID(),botId,conversation,kind,null,null,null);
+        gestureTime=now;
+    }
+
+    public void contact(UUID botId,String zone,String type,String result,long now) {
+        if(!connected || !"pair".equals(zone) || !"hug".equals(type)
+                || !result.matches("declined|completed|cancelled")) return;
+        gesture=new Gesture(UUID.randomUUID(),botId,conversation,"contact",zone,type,result);
         gestureTime=now;
     }
 

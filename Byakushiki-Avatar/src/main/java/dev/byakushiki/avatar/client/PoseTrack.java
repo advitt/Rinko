@@ -116,6 +116,20 @@ record PoseTrack(String channel, float duration, Clip clip, List<Key> keys, Stri
         return cubic(y1,y1+axis(a.outValue,i),y2+axis(b.inValue,i),y2,(lo+hi)*.5f);
     }
 
+    // A looping blink can include several seconds at rest after the lids reopen.
+    // Use the first excursion from the resting key, not half the loop duration.
+    float closedTime() {
+        var rest=keys.getFirst().value;
+        float start=0;
+        boolean moving=false;
+        for(var key:keys) {
+            if(!key.value.equals(rest)) moving=true;
+            else if(moving) return (start+key.time)*.5f;
+            else start=key.time;
+        }
+        return duration*.5f;
+    }
+
     Point sample(float seconds) {
         return sample(seconds,false);
     }

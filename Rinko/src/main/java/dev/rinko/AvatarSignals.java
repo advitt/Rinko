@@ -48,6 +48,11 @@ public final class AvatarSignals {
         active=new Link(a.session,a.conversation,a.bot,a.actor,a.traits,now,cue,
                 now+(cue==null ? 0 : cue.durationMs*1_000_000L));
     }
+    public static String actor(UUID bot) {
+        var a=active;
+        return a!=null && a.bot.equals(bot) && System.nanoTime()-a.lastSeen<TIMEOUT ? a.actor : null;
+    }
+
     public static Traits traits(UUID bot,long now) {
         var a=active;
         return a!=null && a.bot.equals(bot) && now-a.lastSeen<TIMEOUT ? a.traits : null;

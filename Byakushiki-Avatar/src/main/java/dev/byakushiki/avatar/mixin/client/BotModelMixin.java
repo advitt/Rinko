@@ -36,8 +36,13 @@ abstract class BotModelMixin {
                             int light, int overlay, int color, Operation<Void> vanilla,
                             @Local(argsOnly = true) LivingEntity entity,
                             @Local(argsOnly = true) VertexConsumerProvider buffers) {
-        if (entity instanceof AbstractClientPlayerEntity player && original instanceof BipedEntityModel<?> pose
-                && BotModels.render(player, pose, matrices, buffers, light, overlay, color)) return;
+        if (entity instanceof AbstractClientPlayerEntity player && original instanceof BipedEntityModel<?> pose) {
+            dev.byakushiki.avatar.client.HugScreen.capture(player);
+            try {
+                if(BotModels.render(player, pose, matrices, buffers, light, overlay, color)) return;
+                dev.byakushiki.avatar.client.HugScreen.vanilla(player,pose,matrices);
+            } finally { dev.byakushiki.avatar.client.HugScreen.capture(null); }
+        }
         if (entity instanceof AbstractClientPlayerEntity p && original instanceof BipedEntityModel<?> b)
             dev.byakushiki.avatar.client.HandLink.vanilla(p,b,matrices);
         vanilla.call(original,matrices,vertices,light,overlay,color);

@@ -1,5 +1,5 @@
 import { traits, reaction, type Expression } from './motion';
-import type { Client } from '../references/rtwKit/web/bridge/src/index';
+import type { Client } from '@rintawa/bridge';
 import { DomainClient } from '@rintawa/domain';
 import type { createDevInbox as makeDevInbox, createReactions as makeReactions, Gesture, Prompt, Receipt } from './dev-inbox';
 import { minecraftRequest } from './minecraft-client';
@@ -57,11 +57,14 @@ export async function createChatSync(client: Client, reportError: (error: string
   }
 
   async function signal(binding: Binding, role: 'start' | 'stop') {
-    const reply = await minecraftRequest<{ delivered?: boolean }>(client, {
+    const reply = await minecraftRequest<{ delivered?: boolean; error?: string }>(client, {
       port: binding.port, chat: { conversationId: binding.conversation, player: binding.player, role, botId: binding.botId, remember: binding.remember,
         sessionId:binding.sessionId, actorId:binding.actorId, motion:role==='start' ? traits(binding.motion) : undefined },
     });
-    if (!reply.delivered) throw new Error('Не удалось подключить чат Rinko.');
+    if (reply.error === 'player-offline') throw new Error('Игрок вышел из мира. Обнови список игроков.');
+    if (!reply.delivered) throw new Error(binding.remember && role === 'start'
+      ? 'Не удалось сохранить привязку. Проверь бота в одиночном мире или отключи запоминание.'
+      : 'Не удалось подключить чат Rinko. Проверь связь и повтори попытку.');
   }
 
   async function poll(current: NonNullable<typeof session>) {
@@ -166,15 +169,16 @@ export async function createChatSync(client: Client, reportError: (error: string
       const character = RINTAWA_DEV ? 'Assistant' : (await characters.request<{ card: { name: string } }>(
         'get', { itemId }, AbortSignal.timeout(4000),
       )).card.name;
-      const same = previous?.conversation === link.conversation && previous.player === link.player && previous.port === link.port;
+      const saved = previous?.conversation === link.conversation && previous.player === link.player && previous.port === link.port
+        ? previous : null;
       const binding: Binding = {
         sessionId:RINTAWA_DEV && link.actorId ? crypto.randomUUID() : undefined,
         ...link, cursor: (RINTAWA_DEV ? recent.conversation.lastEntryId : recent.head) ?? '',
-        inboxHead: same ? previous.inboxHead : '',
-        receipt: same ? previous.receipt : undefined,
+        inboxHead: saved?.inboxHead ?? '',
+        receipt: saved?.receipt,
       };
-      if (binding.actorId && !binding.motion && same && previous.botId===binding.botId && previous.actorId===binding.actorId)
-        binding.motion=previous.motion;
+      if (binding.actorId && !binding.motion && saved && saved.botId === binding.botId && saved.actorId === binding.actorId)
+        binding.motion = saved.motion;
       if (!binding.receipt) {
         const queue = await minecraftRequest<{ messages?: Prompt[]; error?: string }>(client, {
           port: link.port, inbox: link.player,
@@ -182,9 +186,19 @@ export async function createChatSync(client: Client, reportError: (error: string
         if (!Array.isArray(queue.messages)) throw new Error('Не удалось открыть очередь Minecraft.');
         binding.inboxHead = queue.messages.at(-1)?.id ?? '';
       }
-      await save(binding);
-      await inbox(binding);
-      await signal(binding, 'start');
+      // The panel has no live session to stop yet. A failed handshake must
+      // release the queue and keep the last working chat and actor intact.
+      let started = false;
+      try {
+        await inbox(binding);
+        await signal(binding, 'start');
+        started = true;
+        await save(binding);
+      } catch (error) {
+        if (started) await signal(binding, 'stop').catch(() => {});
+        await minecraftRequest(client, {port: binding.port, clear_inbox: true}).catch(() => {});
+        throw error;
+      }
       const current = { binding, character, react: RINTAWA_DEV && link.reactions ? createReactions(client,chats) : undefined, abort: new AbortController(), echoes: new Map<string, string>() };
       session = current;
       currentSchedule(current);

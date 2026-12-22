@@ -1,4 +1,4 @@
-import type { Client } from '../references/rtwKit/web/bridge/src/index';
+import type { Client } from '@rintawa/bridge';
 
 export async function minecraftRequest<T>(client: Client, payload: Record<string, unknown>): Promise<T> {
   const bytes = new TextEncoder().encode(JSON.stringify(payload));

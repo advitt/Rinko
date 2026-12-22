@@ -13,7 +13,6 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
-import net.minecraft.item.ItemStack;
 import net.minecraft.text.Text;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
@@ -104,7 +103,6 @@ final class Presence {
         var owner=mc.player.getUuid();
         String name=bot.getGameProfile().getName();
         var id=bot.getUuid();
-        var offered=action.equals("gift")?mc.player.getMainHandStack().copyWithCount(1):ItemStack.EMPTY;
-        server.execute(()->Awareness.interact(server,owner,name,id,action,offered,body,playerBody));
+        server.execute(()->Awareness.interact(server,owner,name,id,action,body,playerBody));
     }
 }

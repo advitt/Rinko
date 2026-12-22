@@ -15,15 +15,15 @@ final class WheelComponent extends BaseComponent {
     final WheelCaption caption=new WheelCaption();
     private final IntFunction<String> label;
     private final IntConsumer choose;
-    private final boolean gift;
+    private final boolean hugSector;
     private final WheelMotion motion=new WheelMotion();
     private long last=System.nanoTime();
     private int keyboard=-1;
 
-    WheelComponent(IntFunction<String> label, IntConsumer choose, boolean gift) {
+    WheelComponent(IntFunction<String> label, IntConsumer choose, boolean hugSector) {
         this.label=label;
         this.choose=choose;
-        this.gift=gift;
+        this.hugSector=hugSector;
         sizing(Sizing.fill(100));
     }
 
@@ -72,19 +72,13 @@ final class WheelComponent extends BaseComponent {
                 mask(c,0,0,512/1.36f*reveal*(1+w*17/174),512*i,0,512,
                         mix(0,0xd1bcff,t),alpha);
                 float r=(115+12*w)*reveal;
-                if (gift && i==3) {
+                if (hugSector && i==3) {
                     RenderSystem.setShaderColor(1,1,1,1);
                     m.push();
                     m.translate(r*Math.cos(WheelMotion.angle(i)),r*Math.sin(WheelMotion.angle(i)),0);
-                    m.scale(reveal,reveal,1);
-                    int ink=(Math.round(alpha*255)<<24)|mix(0xf7f5fb,0x211038,t);
-                    c.fill(-16,-5,-2,2,ink); c.fill(2,-5,16,2,ink);
-                    c.fill(-14,4,-2,16,ink); c.fill(2,4,14,16,ink);
-                    for (int j=0;j<2;j++) {
-                        c.fill(0,-9,10,-6,ink); c.fill(9,-15,12,-8,ink);
-                        c.fill(5,-16,10,-13,ink); c.fill(3,-14,6,-11,ink); c.fill(0,-12,4,-9,ink);
-                        m.scale(-1,1,1);
-                    }
+                    float unit=(1.68f+.23f*w)*reveal;
+                    m.scale(unit,unit,1);
+                    hugIcon(c,(Math.round(alpha*255)<<24)|mix(0xf7f5fb,0x211038,t));
                     c.draw();
                     m.pop();
                     continue;
@@ -101,6 +95,17 @@ final class WheelComponent extends BaseComponent {
         }
     }
 
+    static void hugIcon(DrawContext c,int ink) {
+        // Two heads, arms crossing at the shoulders.
+        for(int s=-1;s<=1;s+=2) {
+            c.fill(s*2,-7,s*6,-6,ink);c.fill(s,-6,s*7,-2,ink);c.fill(s*2,-2,s*6,-1,ink);
+            c.fill(s*6,0,s*9,1,ink);c.fill(s*8,1,s*10,5,ink);c.fill(s*5,5,s*9,7,ink);
+            c.fill(0,6,s*6,8,ink);
+            c.fill(0,1,s*3,3,ink);c.fill(s*2,2,s*6,4,ink);
+        }
+    }
+
+    boolean captionVisible() { return motion.opacity.value>.03f; }
     private static int mix(int a,int b,float f) {
         int color=0;
         for (int i=0;i<24;i+=8)

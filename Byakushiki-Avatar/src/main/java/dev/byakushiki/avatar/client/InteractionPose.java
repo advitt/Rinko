@@ -70,6 +70,8 @@ public record InteractionPose(float arm,String emotion,PetMotion pet) {
         gesture=bot; start=System.nanoTime();
     }
     public static InteractionPose get(AbstractClientPlayerEntity bot) {
+        var faceCue=HugScreen.expression(bot);
+        if(!faceCue.isEmpty()) return new InteractionPose(0,faceCue,null);
         float arm=0;
         var pet=Petting.forBot(bot);
         if (pet!=null) {

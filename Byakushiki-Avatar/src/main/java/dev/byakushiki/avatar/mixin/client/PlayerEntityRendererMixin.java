@@ -36,8 +36,10 @@ public abstract class PlayerEntityRendererMixin
 
         if (!entity.isInvisible()) {
             var integration=BotModels.integration(entity);
-            BedrockEntityRenderer.render(entity, customModel, integration.expression(entity.getUuid()),
+            dev.byakushiki.avatar.client.HugScreen.capture(entity);
+            try { BedrockEntityRenderer.render(entity, customModel, integration.expression(entity.getUuid()),
                     integration.pose(entity.getUuid(),entity.getWorld().getTime()), tickDelta, matrices, vertexConsumers, light);
+            } finally { dev.byakushiki.avatar.client.HugScreen.capture(null); }
         }
         if (this.hasLabel(entity)) {
             this.renderLabelIfPresent(entity, entity.getDisplayName(), matrices, vertexConsumers, light, tickDelta);

@@ -17,6 +17,23 @@ public final class RinkoClient implements ClientModInitializer, AvatarIntegratio
 
     @Override public String id() { return "rinko"; }
     @Override public String modelCommand() { return "rinkomodel"; }
+    @Override public String identity(UUID bot) { return AvatarSignals.actor(bot); }
+    @Override public void contact(AbstractClientPlayerEntity bot,String zone,String type,String result) {
+        var mc=MinecraftClient.getInstance();
+        var server=mc.getServer();
+        var id=bot.getUuid();
+        String actor=AvatarSignals.actor(id);
+        if(server==null || mc.player==null || actor==null) return;
+        var owner=mc.player.getUuid();
+        String name=bot.getGameProfile().getName();
+        server.execute(()->{
+            var b=dev.tungstenbot.bot.BotManager.getBot(name);
+            var p=server.getPlayerManager().getPlayer(owner);
+            if(p!=null && server.isHost(p.getGameProfile()) && b!=null && id.equals(b.getUuid())
+                    && actor.equals(AvatarSignals.actor(id)) && dev.tungstenbot.api.BotInteractions.inReach(p,b))
+                dev.rinko.Conversation.LOCAL.contact(id,zone,type,result,System.nanoTime());
+        });
+    }
     @Override public String emotion(UUID bot, long tick) { return AvatarSignals.emotion(bot,tick); }
     @Override public MotionProfile linkedMotion(UUID bot) {
         var p=AvatarSignals.traits(bot,System.nanoTime());
@@ -31,7 +48,6 @@ public final class RinkoClient implements ClientModInitializer, AvatarIntegratio
         return cue==null ? 1 : cue.intensity();
     }
     @Override public void tick(MinecraftClient client) { Presence.tick(client); }
-    @Override public boolean offersGift() { return true; }
-    @Override public void gift(AbstractClientPlayerEntity bot) { Presence.send(bot,"gift"); }
+    @Override public boolean hugInRightSector() { return true; }
     @Override public void highFive(AbstractClientPlayerEntity bot) { Presence.send(bot,"high_five"); }
 }

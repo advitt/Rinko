@@ -470,6 +470,8 @@ public final class BotModels {
         var actionHand=player.isUsingItem() ? player.getActiveHand() : player.preferredHand;
         var actionArm=actionHand==net.minecraft.util.Hand.OFF_HAND ? player.getMainArm().getOpposite() : player.getMainArm();
         state.interaction=InteractionPose.get(player);
+        float together=HugScreen.paired(player);
+        if(together>0) { pose.head.yaw*=1-together; pose.head.pitch*=1-together; }
         String mood=state.idle.observe(player,look,delta);
         state.mixer.inputs(state.interaction.emotion().isEmpty() ? mood : state.interaction.emotion(),
                 player.isUsingItem(),player.handSwinging,actionHand==net.minecraft.util.Hand.OFF_HAND,

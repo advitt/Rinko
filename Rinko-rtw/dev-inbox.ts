@@ -1,7 +1,6 @@
 import type { Client } from '@rintawa/bridge';
 import { BridgeError } from '@rintawa/bridge';
-import { DomainClient, DomainError } from '@rintawa/domain';
-import { ExecutionAdmissionUnknown, ExecutionClient, type ExecutionOperation } from '../references/rtwKit-e4912ac/web/domain/src/execution';
+import { DomainClient, DomainError, ExecutionAdmissionUnknown, ExecutionClient, type ExecutionOperation } from '@rintawa/domain';
 import profile from './dev-profile.json';
 
 export type Prompt = { id: string; text: string };

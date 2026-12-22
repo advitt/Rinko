@@ -48,6 +48,7 @@ public final class RintawaBridge implements ModInitializer {
     private final RintawaTools tools = new RintawaTools();
     private Boolean toolControlOverride;
     private UUID selectedBot;
+    private boolean contacts;
     private final WorldCompanion companion=new WorldCompanion();
 
     @Override
@@ -271,7 +272,7 @@ public final class RintawaBridge implements ModInitializer {
             if (server.isHost(player.getGameProfile())) {
                 AvatarSignals.heartbeat(inbox.sessionId(),System.nanoTime());
                 var event=Conversation.LOCAL.recentGesture(selectedBot,System.nanoTime());
-                if (event!=null) response.put("gesture",event);
+                if (event!=null && (contacts || !event.kind().equals("contact"))) response.put("gesture",event);
             }
             return response;
         });
@@ -336,6 +337,7 @@ public final class RintawaBridge implements ModInitializer {
             if (local) {
                 if ("start".equals(message.role())) {
                     selectedBot=message.botId();
+                    contacts=message.contacts() && message.sessionId()!=null && message.actorId()!=null;
                     AvatarSignals.start(message.sessionId(),message.conversationId(),selectedBot,message.actorId(),
                             message.motion(),System.nanoTime());
                     Conversation.LOCAL.start(message.conversationId());
@@ -402,7 +404,7 @@ public final class RintawaBridge implements ModInitializer {
 
     private record Chat(UUID conversationId, UUID messageId, String player, String character, String text,
                         String role, UUID botId, UUID promptId, boolean remember, UUID sessionId,
-                        String actorId, AvatarSignals.Traits motion, AvatarSignals.Cue cue) {
+                        String actorId, boolean contacts, AvatarSignals.Traits motion, AvatarSignals.Cue cue) {
         boolean valid() {
             if (conversationId==null || player==null || !player.matches("[a-zA-Z0-9_]{1,16}")) return false;
             if ("start".equals(role) || "stop".equals(role)) return true;

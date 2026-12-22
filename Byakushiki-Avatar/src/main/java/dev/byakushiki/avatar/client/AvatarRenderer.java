@@ -249,6 +249,11 @@ final class AvatarRenderer {
             m.multiply(axis.conjugate());
             m.translate(-pivot.x(),-pivot.y(),-pivot.z());
         }
+        if (HugScreen.tracking() && (inherited & bit)==0) {
+            var p=bone.pivot();
+            var palm=bit==4 || bit==8 ? frame.palms.computeIfAbsent(bone,AvatarRenderer::palmOffset) : null;
+            HugScreen.bone(m,bone.key(),p.x(),p.y(),p.z(),palm,bit==2?bone:null);
+        }
         boolean pet=frame.interaction.pet()!=null && Petting.active();
         boolean hair=pet && ((inherited & HAIR)!=0 || Petting.hair(bone.key())) && !Petting.decoration(bone.key());
         if (hair && (inherited & HAIR)==0) Petting.soften(m);
@@ -258,6 +263,7 @@ final class AvatarRenderer {
             frame.hands.capture(bone.key(),m,pivot.x(),pivot.y(),pivot.z(),
                     "leftitempivot".equals(attachment),"rightitempivot".equals(attachment));
         }
+        var surface=HugScreen.surface();
         for (var mesh : bone.meshes()) {
             boolean soft=pet && (hair || Petting.hair(mesh.key())) && !Petting.decoration(mesh.key());
             boolean sample=soft || pet && bit==2 && Petting.scalp(mesh.key());
@@ -268,10 +274,11 @@ final class AvatarRenderer {
             for (var face : mesh.faces()) {
                 if (face.texture()!=texture) continue;
                 var normal=face.normal();
-                if (sample && face.vertices().size()>=3) {
+                if ((sample || surface!=null) && face.vertices().size()>=3) {
                     for (int j=0;j<4;j++) {
                         var point=face.vertices().get(Math.min(j,face.vertices().size()-1)).position();
-                        Petting.hairVertex(entry.getPositionMatrix(),point.x(),point.y(),point.z(),soft);
+                        if(surface!=null) surface.vertex(entry.getPositionMatrix(),j,point.x(),point.y(),point.z());
+                        if(sample) Petting.hairVertex(entry.getPositionMatrix(),point.x(),point.y(),point.z(),soft);
                     }
                 }
                 for (var v : face.vertices()) {
@@ -301,6 +308,7 @@ final class AvatarRenderer {
                     int vertex = CORNERS[f.side()][i];
                     int uv = (i - f.turn()) & 3;
                     float px=(vertex&1)==0?a.x():b.x(),py=(vertex&2)==0?a.y():b.y(),pz=(vertex&4)==0?a.z():b.z();
+                    if(surface!=null) surface.vertex(entry.getPositionMatrix(),i,px,py,pz);
                     if (sample) Petting.hairVertex(entry.getPositionMatrix(),px,py,pz,soft);
                     if (soft) {
                         var vtx=Petting.compressed(entry.getPositionMatrix(),px,py,pz);

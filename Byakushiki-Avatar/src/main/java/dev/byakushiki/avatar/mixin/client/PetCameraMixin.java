@@ -21,6 +21,8 @@ abstract class PetCameraMixin {
         Camera camera=(Camera)(Object)this;
         var view=dev.byakushiki.avatar.client.HandLink.update(camera,delta,third);
         if (!third && Petting.active()) view=Petting.view(camera,delta);
+        var together=dev.byakushiki.avatar.client.HugScreen.view(camera,delta);
+        if(together!=null) view=together;
         if (view!=null) {
             setPos(view.pos());
             setRotation(view.yaw(),view.pitch());

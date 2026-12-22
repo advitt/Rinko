@@ -1,4 +1,4 @@
-import type { Client } from '../references/rtwKit/web/bridge/src/index';
+import type { Client } from '@rintawa/bridge';
 import { minecraftRequest } from './minecraft-client';
 import type { ChatLink } from './chat-sync';
 

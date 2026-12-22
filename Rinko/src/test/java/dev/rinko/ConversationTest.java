@@ -5,6 +5,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ConversationTest {
+    @Test public void onlyHugResultsAreForwardedFromTheExperimentalBranch() {
+        var log=new Conversation();
+        var bot=UUID.randomUUID();
+        log.start(UUID.randomUUID());
+        log.contact(bot,"pair","sleep","completed",1);
+        assertNull(log.recentGesture(bot,2));
+        log.contact(bot,"pair","hug","completed",3);
+        assertEquals("hug",log.recentGesture(bot,4).type());
+        log.contact(bot,"pair","hug","cancelled",5);
+        assertEquals("cancelled",log.recentGesture(bot,6).result());
+    }
+
     @Test public void gesturesOnlyBelongToAnActiveBotAndExpire() {
         var log=new Conversation();
         var bot=UUID.randomUUID();
