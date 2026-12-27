@@ -14,21 +14,60 @@ from contextlib import closing
 from chat_admission import upgrade_chat
 
 root = Path(__file__).resolve().parent
-kit = root.parent / "references/rtwKit-e4912ac"
+kit = root.parent / "references/rtwKit-8def14d"
 artifacts = kit / "native-dev-artifacts"
 build = root / "build/dev"
-source = build / "home-windows-motion"
-destination = build / "home-windows-e4912ac"
+source = build / "home-windows-e4912ac"
+if not (source / ".minecraft-world").is_file():
+    source = build / "home-windows-motion"
+destination = build / "home-windows-8def14d"
 template = build / "text-roleplay-minecraft-dev.rtw"
-core = Path(os.environ["LOCALAPPDATA"]) / "Programs/Rintawa/rintawa.exe"
+core = Path(os.environ.get("RINTAWA_BINARY") or Path(os.environ["LOCALAPPDATA"]) / "Programs/Rintawa/rintawa.exe").resolve()
 
 
 def stopped():
     check = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
         "$ErrorActionPreference='Stop'; if (Get-CimInstance Win32_Process -Filter \"Name='rintawa.exe'\" "
-        "| Where-Object { $_.CommandLine -match 'home-windows-motion' }) { exit 1 }"])
+        "| Where-Object { $_.CommandLine -match 'home-windows-(motion|e4912ac)' }) { exit 1 }"])
     if check.returncode:
-        raise RuntimeError("Close Rintawa for home-windows-motion before migrating.")
+        raise RuntimeError("Close the previous Rinko instance of Rintawa before migrating.")
+
+
+def upgrade_optional_fields(database):
+    # These two upstream packages added optional fields without changing
+    # the schema number. Accept only that exact additive change on the copy.
+    for slug, key, field in (
+        ("chat", "rintawa.chat.conversation@2", "trash"),
+        ("world-atlas", "rintawa.world-atlas.location@1", "background"),
+    ):
+        name, version = key.split("@")
+        row = database.execute("SELECT schema FROM property_registry WHERE name=? AND version=?",
+                               (name, int(version))).fetchone()
+        if not row:
+            continue
+        with ZipFile(artifacts / (slug + ".rtw")) as archive:
+            props = json.loads(archive.read("world-portability.json"))["properties"]
+        [new] = [p["schema"] for p in props if p["key"] == key and p["componentId"] == "backend"]
+        old = json.loads(row[0])
+        if old == new:
+            continue
+        expected = dict(new, properties={k:v for k,v in new["properties"].items() if k != field})
+        if field in new.get("required", []) or old != expected:
+            raise ValueError("Unsupported schema change: " + name)
+        # Definitions are immutable. Re-register only the known compatible
+        # definition inside the transaction, keeping all values byte-for-byte.
+        pair = (name, int(version))
+        database.execute("CREATE TEMP TABLE preserved AS SELECT item,name,version,data "
+                         "FROM properties WHERE name=? AND version=?", pair)
+        database.execute("DELETE FROM properties WHERE name=? AND version=?", pair)
+        database.execute("DELETE FROM property_registry WHERE name=? AND version=?", pair)
+        database.execute("INSERT INTO property_registry(name,version,schema) VALUES (?,?,?)",
+                         (*pair, json.dumps(new, sort_keys=True, separators=(",", ":"))))
+        database.execute("INSERT INTO properties(item,name,version,data) SELECT * FROM preserved")
+        if database.execute("SELECT * FROM preserved EXCEPT SELECT item,name,version,data "
+                            "FROM properties WHERE name=? AND version=?", pair).fetchone():
+            raise RuntimeError("Property data changed: " + name)
+        database.execute("DROP TABLE preserved")
 
 
 def migrate(stage):
@@ -77,7 +116,7 @@ def migrate(stage):
         raise RuntimeError("Mismatched AI provider")
 
     grants = []
-    profiles = list((stage / "profiles").glob("*.toml")) + list((stage / "worlds").glob("*/composition.toml"))
+    profiles = list((stage / "profiles").glob("*.toml")) + [stage / "worlds" / world / "composition.toml"]
     for profile in profiles:
         for row in tomllib.loads(profile.read_text(encoding="utf-8")).get("activations", []):
             subject = row["subject"]
@@ -96,8 +135,13 @@ def migrate(stage):
     owners = {row["subject"]: row["instance-id"] for row in composition["activations"]}
     if "dev.rinko.minecraft" in owners:
         with closing(sqlite3.connect((folder / "world.sqlite").as_uri() + "?mode=rw", uri=True)) as db:
+            db.execute("PRAGMA foreign_keys=ON")
             with db:
+                db.execute("BEGIN IMMEDIATE")
+                upgrade_optional_fields(db)
                 upgrade_chat(db, owners["rintawa.rtwkit.execution"])
+                if db.execute("PRAGMA foreign_key_check").fetchone() or db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                    raise RuntimeError("Migrated world database check failed")
     cli("run", "--once")
     for path in profiles:
         before = tomllib.loads((source / path.relative_to(stage)).read_text(encoding="utf-8"))

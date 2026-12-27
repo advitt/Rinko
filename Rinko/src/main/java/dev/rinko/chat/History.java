@@ -14,12 +14,13 @@ final class History {
     static boolean visible=true;
     private static OwoUIAdapter<Panel> adapter;
     private static List<Conversation.Line> displayed=List.of();
-    private static int contentHeight;
+    private static int contentHeight, unread;
 
     static void reset() {
         if (adapter!=null) adapter.dispose();
         adapter=null;
         displayed=List.of();
+        unread=0;
     }
 
     static void scroll(double vertical) {
@@ -31,10 +32,15 @@ final class History {
         var lines=Conversation.LOCAL.history();
         if (lines.isEmpty()) { reset(); return; }
         int width=panelWidth(c.getScaledWindowWidth())+4;
-        int available=Math.min(bottom-8,Math.min(202,(int)(c.getScaledWindowHeight()*.48)));
+        int available=Math.min(bottom-23,Math.min(202,(int)(c.getScaledWindowHeight()*.48)));
         if (available<38) return;
         if (adapter==null || adapter.width()!=width || displayed!=lines) {
+            boolean keep=adapter!=null && adapter.rootComponent.fromBottom()>1 && !displayed.isEmpty()
+                    && lines.size()>=displayed.size() && displayed.getFirst()==lines.getFirst();
+            double offset=keep ? adapter.rootComponent.position() : 0;
+            int count=keep ? unread+lines.size()-displayed.size() : 0;
             reset();
+            unread=count;
             var children=new ArrayList<Component>();
             contentHeight=0;
             for (int i=0;i<lines.size();i++) {
@@ -50,7 +56,8 @@ final class History {
             adapter=OwoUIAdapter.createWithoutScreen(8,bottom-height,width,height,Panel::new);
             adapter.rootComponent.child().children(children);
             adapter.inflateAndMount();
-            adapter.rootComponent.anchor(0);
+            if (keep) adapter.rootComponent.restore(offset);
+            else adapter.rootComponent.anchor(0);
             displayed=lines;
         }
         int height=Math.min(available,contentHeight);
@@ -61,6 +68,14 @@ final class History {
             panel.anchor(offset);
         }
         adapter.render(c,-1,-1,0);
+        if (adapter.rootComponent.fromBottom()<=1) unread=0;
+        if (unread>0) {
+            var font=net.minecraft.client.MinecraftClient.getInstance().textRenderer;
+            String label="↓ Новых — "+unread;
+            int x=width-font.getWidth(label), y=bottom-height-16;
+            round(c,x-4,y,font.getWidth(label)+8,13,5,ACCENT);
+            c.drawText(font,label,x,y+2,0xff291d38,false);
+        }
     }
 
     private static final class Panel extends ScrollContainer<FlowLayout> {
@@ -72,6 +87,8 @@ final class History {
             });
         }
 
+        double position() { return scrollOffset; }
+        void restore(double offset) { currentScrollPosition=scrollOffset=Math.min(maxScroll,offset); }
         double fromBottom() { return Math.max(0,maxScroll-scrollOffset); }
         void anchor(double offset) { currentScrollPosition=scrollOffset=Math.max(0,maxScroll-offset); }
         void scrollLines(double amount) { scrollBy(-amount*20,true,true); }

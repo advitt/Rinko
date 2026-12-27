@@ -11,7 +11,7 @@ type Tool = {
 type Operation = { operationId: string; state: keyof typeof states; reason?: string; transferred?: number; dropped?: number };
 type Action = { name: string; operationId?: string; response?: { result?: unknown; error?: string }; error?: string };
 type Target = ChatLink & { botId: string };
-type Session = { target: Target; approval: object; last: string; update?: Promise<void>; timer?: ReturnType<typeof setTimeout> };
+type Session = { target: Target; approval: object; last: string; update?: Promise<void>; closing?: boolean; timer?: ReturnType<typeof setTimeout> };
 
 const states = { running: 'В работе', completed: 'Готово', cancelled: 'Отменено', failed: 'Ошибка', unknown: 'Проверяем результат' };
 const labels: Record<string, string> = {
@@ -119,7 +119,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
 
   async function poll(current: Session) {
     try {
-      await publish(current);
+      if (!current.closing) await publish(current);
       for (const { name, value } of [...operations.values()]) {
         if (session !== current) return;
         if (!['running', 'unknown'].includes(value.state)) continue;
@@ -130,7 +130,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
     } catch (error) {
       if (session === current) reportPoll(message(error));
     } finally {
-      if (session === current) {
+      if (session === current && (!current.closing || current.timer!==undefined)) {
         render();
         current.timer = setTimeout(() => void poll(current), 2500);
       }
@@ -143,14 +143,14 @@ export function createActions(client: Client, reportError: (error: string) => vo
       const response = await toolRequest(target.port);
       const tools = response.tools?.filter(tool => tool.enabled && tool.inputSchema.required.includes('botId'));
       if (!tools?.length) throw new Error('Minecraft не предоставил ни одного инструмента.');
-      const current = {
+      const current: Session = {
         target, last: '',
         approval: { id: crypto.randomUUID(), conversation: target.conversation, player: target.player,
           bot: target.botId, tools: tools.map(modelTool), actorId: target.actorId },
       };
       session = current;
       try {
-        await publish(current);
+        if (!current.closing) await publish(current);
       } catch (error) {
         session = null;
         throw error;
@@ -161,16 +161,26 @@ export function createActions(client: Client, reportError: (error: string) => vo
     },
     async stop() {
       const current = session;
-      session = null;
       if (!current) return;
+      current.closing=true;
       clearTimeout(current.timer);
+      current.timer=undefined;
       await current.update?.catch(() => {});
-      await minecraftRequest(client, { port: current.target.port, clear_actions: true });
-      await Promise.allSettled([...operations.values()].map(async ({ name, value }) => {
+      const clear=minecraftRequest<{error?:string}>(client,{port:current.target.port,clear_actions:true}).then(reply=>{
+        if (reply.error) throw new Error(reply.error);
+      });
+      const results=await Promise.allSettled([clear,...[...operations.values()].map(async ({ name, value }) => {
         if (!['running', 'unknown'].includes(value.state)) return;
         const response = await toolRequest<Operation>(current.target.port, 'cancel_task', { operationId: value.operationId });
-        if (response.result) remember(name, response.result);
-      }));
+        if (!operation(response.result)) throw new Error('Статус задания неизвестен.');
+        remember(name,response.result);
+      })]);
+      render();
+      if (results.some(r=>r.status==='rejected') || [...operations.values()].some(o=>['running','unknown'].includes(o.value.state))) {
+        current.timer=setTimeout(()=>void poll(current),2500);
+        throw new Error('Мост не подтвердил остановку. Проверь задания и повтори отключение.');
+      }
+      session=null;
       render();
     },
   };

@@ -17,6 +17,10 @@ public record InteractionPose(float arm,String emotion,PetMotion pet) {
 
     public static boolean holding(AbstractClientPlayerEntity bot) { return hand==bot && grip!=null && grip.active(); }
 
+    static String heldName() {
+        return hand!=null && holding(hand) ? hand.getGameProfile().getName() : null;
+    }
+
     static void toggle(AbstractClientPlayerEntity bot) {
         if (hand==bot) { release(); return; }
         var mc=MinecraftClient.getInstance();

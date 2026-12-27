@@ -40,12 +40,25 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
         HandLink.register();
         key=KeyBindingHelper.registerKeyBinding(new KeyBinding("key."+mod+".actions",
                 InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_G,"key.categories.gameplay"));
+        net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register((draw,tick)->{
+            var mc=MinecraftClient.getInstance();
+            var held=InteractionPose.heldName();
+            if (held==null || mc.options.hudHidden || mc.currentScreen!=null) return;
+            String label=held+" · за руку · "+"Ctrl + "+key.getBoundKeyLocalizedText().getString()+" — отпустить";
+            int x=draw.getScaledWindowWidth()-mc.textRenderer.getWidth(label)-10;
+            draw.fill(x-4,5,draw.getScaledWindowWidth()-6,20,0xb014101c);
+            draw.drawTextWithShadow(mc.textRenderer,label,x,8,0xffeadcff);
+        });
         ClientPlayConnectionEvents.DISCONNECT.register((handler,mc)->InteractionPose.reset());
         ClientTickEvents.END_CLIENT_TICK.register(mc->{
             InteractionPose.tick(mc);
             BotModels.tick(mc);
             while (key.wasPressed()) {
                 if (mc.currentScreen!=null || mc.player==null || mc.getServer()==null) continue;
+                if (hasControlDown() && InteractionPose.heldName()!=null) {
+                    InteractionPose.release();
+                    continue;
+                }
                 if (mc.targetedEntity instanceof AbstractClientPlayerEntity p && valid(mc,p)) {
                     if(hasShiftDown()) HugScreen.open(mc,p);
                     else mc.setScreen(new ActionWheel(p));
@@ -175,10 +188,7 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
             }
             return super.keyPressed(code,scan,mods);
         }
-        if (pet==null && code==GLFW.GLFW_KEY_R) {
-            HugScreen.open(client,target);
-            return true;
-        }
+        if (pet==null && code==GLFW.GLFW_KEY_R) { HugScreen.open(client,target); return true; }
         if (key.matchesKey(code,scan)) { close(); return true; }
         if (code==GLFW.GLFW_KEY_RIGHT || code==GLFW.GLFW_KEY_LEFT) {
             wheel.step(code==GLFW.GLFW_KEY_RIGHT?1:-1);

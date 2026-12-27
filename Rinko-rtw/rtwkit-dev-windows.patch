@@ -5,8 +5,8 @@ index f5ab3db..b65d3fe 100644
 @@ -1,6 +1,6 @@
  import {contracts,prepare,type Choice,type Plan,type Provider} from './dependencies';
  import {DependencyReview} from './DependencyReview';
--import {Hub} from './Hub';
-+import {Hub} from './Hub.tsx';
+-import {Hub,CatalogSource} from './Hub';
++import {Hub,CatalogSource} from './Hub.tsx';
  import {useHub} from './useHub';
  import { useExtensionUpdates } from './ExtensionUpdates';
  import { hasInstallation } from './extension-updates';

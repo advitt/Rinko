@@ -5,7 +5,7 @@ mod actions;
 
 #[cfg(feature = "dev")]
 wit_bindgen::generate!({
-    path: "../references/rtwKit-e4912ac/wit",
+    path: "../references/rtwKit-8def14d/wit",
     world: "task-runtime-plugin",
 });
 
@@ -32,6 +32,9 @@ struct State {
     chat_view_declaration: Option<u64>,
     chat_views: Vec<ChatView>,
     inbox: Option<CachedInbox>,
+    // Orbit drops a drawer's ViewState when it is closed. Keep the last
+    // checkpoint only in this world's backend, never in another world.
+    panel_state: Option<serde_json::Value>,
     actions: actions::Actions,
     pending: Vec<Probe>,
 }
@@ -92,6 +95,21 @@ struct Check {
     clear_actions: bool,
     #[serde(default)]
     active_chat: bool,
+    #[serde(default)]
+    read_panel: bool,
+    save_panel: Option<serde_json::Value>,
+    #[cfg(feature = "dev")]
+    open_installer: Option<InstallerRequest>,
+}
+
+#[cfg(feature = "dev")]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct InstallerRequest {
+    version: String,
+    colors: String,
+    #[serde(default)]
+    check_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +126,8 @@ enum Kind {
     Chat,
     Inbox,
     Tools,
+    #[cfg(feature = "dev")]
+    Installer,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -143,6 +163,12 @@ struct Status {
     players: Vec<String>,
     #[serde(default)]
     control_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_bot: Option<Bot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    server_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mod_version: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -337,6 +363,18 @@ impl State {
         if check.port == 0 {
             return Err("invalid-port");
         }
+        if check.read_panel {
+            reply(query, Ok(serde_json::json!({"state":self.panel_state})));
+            return Ok(());
+        }
+        if let Some(state) = check.save_panel {
+            if !state.is_object() || state.to_string().len() > 1024 {
+                return Err("invalid-panel-state");
+            }
+            self.panel_state = Some(state);
+            reply(query, Ok(serde_json::json!({"saved":true})));
+            return Ok(());
+        }
         if check.active_chat {
             reply(query, self.active_chat());
             return Ok(());
@@ -365,12 +403,32 @@ impl State {
         }) {
             return Err("invalid-inbox-binding");
         }
+        // The panel can only ask the local Windows kit to show its own window.
+        // No command, file path, installation target or arbitrary URL crosses this boundary.
+        #[cfg(feature = "dev")]
+        if let Some(open) = check.open_installer {
+            if check.port != 18765 || open.version.is_empty() || open.version.len() > 48
+                || !open.version.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+                || (!open.colors.is_empty() && open.colors.len() != 88)
+                || !open.colors.bytes().all(|b| b.is_ascii_hexdigit() || b"RL|".contains(&b))
+                || check.chat.is_some() || check.inbox.is_some() || check.tools.is_some()
+                || check.inbox_binding.is_some()
+            {
+                return Err("invalid-request");
+            }
+            let body = serde_json::to_vec(&open).map_err(|_| "invalid-request")?;
+            return self.send(query, 18765, Kind::Installer, "open-installer", body, None);
+        }
         let (kind, path, body) = match (check.chat, check.inbox, check.tools) {
             (Some(chat), None, None) => (Kind::Chat, "chat", chat.to_string().into_bytes()),
             (None, Some(player), None) => (
                 Kind::Inbox,
                 "inbox",
-                serde_json::json!({ "player": player, "sessionId": check.inbox_binding.as_ref().and_then(|b| b.session.as_ref()) })
+                serde_json::json!({
+                    "player": player,
+                    "sessionId": check.inbox_binding.as_ref().and_then(|b| b.session.as_ref()),
+                    "ack": check.inbox_binding.as_ref().map(|b| &b.head).filter(|s| !s.is_empty())
+                })
                     .to_string()
                     .into_bytes(),
             ),
@@ -380,6 +438,11 @@ impl State {
             (None, None, None) => (Kind::Status, "status", vec![]),
             _ => return Err("invalid-request"),
         };
+        self.send(query, check.port, kind, path, body, check.inbox_binding)
+    }
+
+    fn send(&mut self, query: u64, port: u16, kind: Kind, path: &str, body: Vec<u8>,
+            inbox_binding: Option<InboxBinding>) -> Result<(), &'static str> {
         if body.len() > 48 * 1024 {
             return Err("message-too-large");
         }
@@ -403,7 +466,7 @@ impl State {
         let request = http_request::start_with_timeout(
             &http_request::Request {
                 method: method.into(),
-                url: format!("http://127.0.0.1:{}/v1/{path}", check.port),
+                url: format!("http://127.0.0.1:{port}/v1/{path}"),
                 headers,
                 body,
                 max_response_bytes: MAX_BODY,
@@ -417,7 +480,7 @@ impl State {
             kind,
             status: None,
             body: Vec::new(),
-            inbox_binding: check.inbox_binding,
+            inbox_binding,
         });
         Ok(())
     }
@@ -461,6 +524,18 @@ impl Probe {
     }
 
     fn decode(&self) -> Result<serde_json::Value, &'static str> {
+        #[cfg(feature = "dev")]
+        if matches!(self.kind, Kind::Installer) {
+            return match self.status {
+                Some(200) if self.body == b"rinko-setup-opened" =>
+                    Ok(serde_json::json!({"opened": true})),
+                Some(202) if self.body == b"rinko-setup-opening" =>
+                    Ok(serde_json::json!({"opening": true})),
+                Some(409) => Err("installer-busy"),
+                Some(422) => Err("installer-version"),
+                _ => Err("installer-unavailable"),
+            };
+        }
         if self.status == Some(503) {
             return Err("unreachable");
         }
@@ -469,6 +544,12 @@ impl Probe {
         }
         if matches!(self.kind, Kind::Chat) && self.status == Some(422) {
             return Err("binding-unavailable");
+        }
+        match self.status {
+            Some(410) => return Err("stale-session"),
+            Some(412) => return Err("binding-changed"),
+            Some(423) => return Err("pending-messages"),
+            _ => {}
         }
         if self.status != Some(200) {
             return Err("unexpected-http-status");

@@ -13,7 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from chat_admission import enable_expressions
 
 root = Path(__file__).resolve().parent
-stock = root.parent / "references/rtwKit-e4912ac/native-dev-artifacts/TextRoleplay.rtw"
+stock = root.parent / "references/rtwKit-8def14d/native-dev-artifacts/TextRoleplay.rtw"
 build = root / "build/dev"
 package = build / "minecraft.rtw"
 output = build / "text-roleplay-minecraft-dev.rtw"

@@ -50,8 +50,8 @@ if ($LASTEXITCODE) { throw 'World template packaging failed' }
 
 $jar = "tungsten-bot-$version.jar"
 if ($legacy -ne (Join-Path $dist $jar)) { Copy-Item -LiteralPath $legacy -Destination $dist -Force }
-Copy-Item (Join-Path $build 'minecraft.rtw') $dist -Force
-@($jar, 'minecraft.rtw', 'ai-provider.rtw', 'text-roleplay-minecraft.rtw') | ForEach-Object {
+Copy-Item (Join-Path $build 'Rinko.rtw') $dist -Force
+@($jar, 'Rinko.rtw', 'ai-provider.rtw', 'text-roleplay-minecraft.rtw') | ForEach-Object {
     $digest = (Get-FileHash -LiteralPath (Join-Path $dist $_) -Algorithm SHA256).Hash.ToLowerInvariant()
     "$digest  $_"
 } | Set-Content -Encoding ascii (Join-Path $dist 'SHA256SUMS')

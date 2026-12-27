@@ -6,6 +6,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
 import dev.tungstenbot.bot.BotManager;
 import dev.tungstenbot.api.BotInteractions;
 import dev.tungstenbot.bot.BotPlayerEntity;
@@ -19,7 +20,6 @@ import net.minecraft.text.Text;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,18 +41,24 @@ public final class RintawaBridge implements ModInitializer {
     private static final int MAX_CHAT_BYTES = 128 * 1024;
     private static final Gson JSON = new Gson();
 
+    private String modVersion;
+
     private HttpServer listener;
     // Read and written only on the Minecraft server thread.
     private final LinkedHashMap<Delivery, Boolean> delivered = new LinkedHashMap<>();
-    private final LinkedHashMap<UUID, ArrayDeque<Prompt>> prompts = new LinkedHashMap<>();
+    private final LinkedHashMap<UUID, ChatMailbox> mailboxes = new LinkedHashMap<>();
     private final RintawaTools tools = new RintawaTools();
     private Boolean toolControlOverride;
-    private UUID selectedBot;
+    private UUID selectedBot, serverId;
     private boolean contacts;
     private final WorldCompanion companion=new WorldCompanion();
 
     @Override
     public void onInitialize() {
+        modVersion = FabricLoader.getInstance().getModContainer("rinko")
+                .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse(null);
+        // Keep the development overlay opt-in in Rinko. /bot hud on restores it.
+        dev.tungstenbot.network.BotDebugSync.setHudEnabled(false);
         ServerLifecycleEvents.SERVER_STARTED.register(this::start);
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> stop());
         ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -63,6 +69,23 @@ public final class RintawaBridge implements ModInitializer {
             tools.tick();
         });
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+            dispatcher.register(CommandManager.literal("rin-discard").then(CommandManager.literal("confirm").executes(c->{
+                var player=c.getSource().getPlayerOrThrow();
+                var box=mailboxes.get(player.getUuid());
+                if (box==null || box.size()==0) return 0;
+                if (box.live(System.nanoTime())) {
+                    player.sendMessage(Text.literal("Сначала отключи панель Minecraft в Ринтаве."),false);
+                    return 0;
+                }
+                box.discard();
+                box.close();
+                if (player.getServer().isHost(player.getGameProfile())) {
+                    Conversation.LOCAL.stop(box.route().conversation());
+                    Conversation.LOCAL.heartbeat(0,0);
+                }
+                player.sendMessage(Text.literal("Очередь отправки очищена."),false);
+                return 1;
+            })));
             dispatcher.register(CommandManager.literal("rin-unbind").executes(c->{
                 var player=c.getSource().getPlayerOrThrow();
                 if (!c.getSource().getServer().isHost(player.getGameProfile()) || !companion.forget()) return 0;
@@ -95,9 +118,10 @@ public final class RintawaBridge implements ModInitializer {
                 return;
             }
             listener = HttpServer.create(new InetSocketAddress("127.0.0.1", config.listenPort()), 8);
+            serverId=UUID.randomUUID();
             delivered.clear();
             AvatarSignals.clear();
-            prompts.clear();
+            mailboxes.clear();
             tools.reset();
             toolControlOverride = config.allowTools();
             listener.createContext("/", exchange -> handle(server, exchange));
@@ -178,7 +202,9 @@ public final class RintawaBridge implements ModInitializer {
                             .filter(player -> !(player instanceof BotPlayerEntity))
                             .map(player -> player.getGameProfile().getName())
                             .toList(),
-                    toolControlEnabled(server)
+                    toolControlEnabled(server),
+                    companion.link()==null ? null : new Bot(companion.link().bot().toString(),
+                            companion.link().name(),companion.link().conversation()), serverId, modVersion
             ));
             send(exchange, status == null ? 503 : 200,
                     status == null ? Map.of("error", "minecraft-busy") : status);
@@ -212,7 +238,14 @@ public final class RintawaBridge implements ModInitializer {
             status = 503;
         }
         send(exchange, status, status == 200 ? Map.of("delivered", true)
-                : Map.of("error", status == 409 ? "player-offline" : "minecraft-busy"));
+                : Map.of("error", switch(status) {
+                    case 409 -> "player-offline";
+                    case 410 -> "stale-session";
+                    case 412 -> "binding-changed";
+                    case 422 -> "binding-unavailable";
+                    case 423 -> "pending-messages";
+                    default -> "minecraft-busy";
+                }));
     }
 
     private int prompt(net.minecraft.server.network.ServerPlayerEntity player, String rawText) {
@@ -230,6 +263,21 @@ public final class RintawaBridge implements ModInitializer {
             player.sendMessage(Text.literal("Введи сообщение длиной от 1 до 1024 байт."), false);
             return 0;
         }
+        var box=mailboxes.get(player.getUuid());
+        long now=System.nanoTime();
+        if (box==null || !box.live(now)) {
+            player.sendMessage(Text.literal("Не отправлено. Подключи Minecraft в Ринтаве."),false);
+            return 0;
+        }
+        if (target!=null && !target.getUuid().equals(box.route().bot())) {
+            player.sendMessage(Text.literal("Не отправлено. В Ринтаве выбран другой бот."),false);
+            return 0;
+        }
+        var prompt=box.offer(text,now);
+        if (prompt==null) {
+            player.sendMessage(Text.literal("Не отправлено. Очередь заполнена, дождись ответа."),false);
+            return 0;
+        }
         if (target==null && selectedBot!=null && player.getServer().isHost(player.getGameProfile()))
             target=BotManager.getBots().stream().filter(b->b.getUuid().equals(selectedBot)
                     && b.getWorld()==player.getWorld()).findFirst().orElse(null);
@@ -237,17 +285,10 @@ public final class RintawaBridge implements ModInitializer {
         else BotManager.getBots().stream().filter(bot -> bot.getWorld() == player.getWorld())
                 .min(java.util.Comparator.comparingDouble(bot -> bot.squaredDistanceTo(player)))
                 .ifPresent(bot -> bot.attention().addressed(player));
-        var queue = prompts.computeIfAbsent(player.getUuid(), ignored -> new ArrayDeque<>());
-        var prompt=new Prompt(UUID.randomUUID(), text);
-        queue.addLast(prompt);
-        if (queue.size() > 16) {
-            queue.removeFirst();
-        }
-        if (prompts.size() > 128) {
-            prompts.pollFirstEntry();
-        }
-        if (Conversation.LOCAL.enabled() && player.getServer().isHost(player.getGameProfile()))
+        if (Conversation.LOCAL.enabled() && player.getServer().isHost(player.getGameProfile())) {
             Conversation.LOCAL.add(prompt.id(),null,true,"",text,null);
+            Conversation.LOCAL.queued(box.size());
+        }
         else player.sendMessage(Text.literal("[Rintawa] Принято: " + text), false);
         return 1;
     }
@@ -266,11 +307,16 @@ public final class RintawaBridge implements ModInitializer {
             if (player == null || player instanceof BotPlayerEntity) {
                 return Map.of("messages",List.of());
             }
-            var queue = prompts.get(player.getUuid());
+            var box = mailboxes.get(player.getUuid());
+            if (inbox.sessionId()==null) return Map.of("messages", List.of());
+            long now=System.nanoTime();
+            if (box==null || !box.heartbeat(inbox.sessionId(),inbox.ack(),now))
+                return Map.of("error","stale-session");
             var response = new LinkedHashMap<String,Object>();
-            response.put("messages",queue != null ? List.copyOf(queue) : List.of());
+            response.put("messages",box.messages());
             if (server.isHost(player.getGameProfile())) {
-                AvatarSignals.heartbeat(inbox.sessionId(),System.nanoTime());
+                Conversation.LOCAL.heartbeat(now,box.size());
+                AvatarSignals.heartbeat(inbox.sessionId(),now);
                 var event=Conversation.LOCAL.recentGesture(selectedBot,System.nanoTime());
                 if (event!=null && (contacts || !event.kind().equals("contact"))) response.put("gesture",event);
             }
@@ -280,7 +326,7 @@ public final class RintawaBridge implements ModInitializer {
             send(exchange, 503, Map.of("error", "minecraft-busy"));
             return;
         }
-        send(exchange, 200, result);
+        send(exchange, "stale-session".equals(result.get("error")) ? 410 : 200, result);
     }
 
     private static boolean acceptPost(HttpExchange exchange) throws IOException {
@@ -329,38 +375,55 @@ public final class RintawaBridge implements ModInitializer {
             return 409;
         }
         boolean local=Conversation.LOCAL.enabled() && server.isHost(player.getGameProfile());
-        if ("start".equals(message.role()) || "stop".equals(message.role())) {
-            if ("start".equals(message.role()) && message.remember()) {
-                var bot=BotManager.getBots().stream().filter(b->b.getUuid().equals(message.botId())).findFirst().orElse(null);
-                if (!local || !companion.bind(message.conversationId(),bot)) return 422;
+        var box=mailboxes.get(player.getUuid());
+        long now=System.nanoTime();
+        if (message.serverId()!=null && !message.serverId().equals(serverId)) return 410;
+        if ("start".equals(message.role())) {
+            var next=new ChatMailbox.Route(message.worldId(),message.conversationId(),message.botId(),message.actorId());
+            if (box!=null && !box.canOpen(next)) return 423;
+            if (message.remember()) {
+                var old=companion.link();
+                if (old!=null && !(old.bot().equals(next.bot()) && old.conversation().equals(next.conversation()))
+                        && !(old.bot().equals(message.replaceBot()) && old.conversation().equals(message.replaceChat())))
+                    return 412;
+                var bot=BotManager.getBots().stream().filter(b->b.getUuid().equals(next.bot())).findFirst().orElse(null);
+                if (!local || !companion.bind(next.conversation(),bot)) return 422;
             }
+            if (box==null) {
+                box=new ChatMailbox();
+                mailboxes.put(player.getUuid(),box);
+            }
+            box.open(next,message.sessionId(),now);
             if (local) {
-                if ("start".equals(message.role())) {
-                    selectedBot=message.botId();
-                    contacts=message.contacts() && message.sessionId()!=null && message.actorId()!=null;
-                    AvatarSignals.start(message.sessionId(),message.conversationId(),selectedBot,message.actorId(),
-                            message.motion(),System.nanoTime());
-                    Conversation.LOCAL.start(message.conversationId());
-                }
-                else if (message.sessionId()==null || AvatarSignals.matches(message.sessionId(),
-                        message.conversationId(),message.botId(),message.actorId())) {
-                    AvatarSignals.clear();
-                    selectedBot=null;
-                    Conversation.LOCAL.stop(message.conversationId());
-                }
+                selectedBot=next.bot();
+                contacts=message.contacts() && next.actor()!=null;
+                AvatarSignals.start(message.sessionId(),next.conversation(),selectedBot,next.actor(),message.motion(),now);
+                Conversation.LOCAL.resume(next.world(),next.conversation(),now,box.size());
             }
             return 200;
         }
-        Delivery key = new Delivery(player.getUuid(), message.conversationId(), message.messageId());
+        if (box==null || !box.owns(message.sessionId(),message.conversationId())) return 410;
+        if ("stop".equals(message.role())) {
+            box.close();
+            if (local) {
+                AvatarSignals.clear();
+                selectedBot=null;
+                Conversation.LOCAL.stop(message.conversationId());
+            }
+            return 200;
+        }
+        if (!box.live(now)) return 410;
+        Delivery key = new Delivery(player.getUuid(), box.route().world(), message.conversationId(), message.messageId());
         if (delivered.containsKey(key)) {
             return 200;
         }
         boolean mine="user".equals(message.role());
         String name=message.character().strip();
         BotPlayerEntity speaker=null;
-        if (!mine && message.botId()!=null)
+        boolean assigned=java.util.Objects.equals(box.route().actor(),message.actorId())
+                && message.botId()!=null && message.botId().equals(box.route().bot());
+        if (!mine && assigned)
             speaker=BotManager.getBots().stream().filter(bot->bot.getUuid().equals(message.botId())).findFirst().orElse(null);
-        if (!mine && message.botId()==null) speaker=BotManager.getBot(name);
         if (local) Conversation.LOCAL.add(message.messageId(),message.promptId(),mine,name,message.text(),
                 speaker==null?null:speaker.getUuid());
         else player.sendMessage(Text.literal("[" + name + "] " + message.text()), false);
@@ -390,23 +453,20 @@ public final class RintawaBridge implements ModInitializer {
     private record Bot(String id, String name, UUID boundConversation) {
     }
 
-    private record Status(int protocolVersion, List<Bot> bots, List<String> players, boolean controlEnabled) {
+    private record Status(int protocolVersion, List<Bot> bots, List<String> players, boolean controlEnabled, Bot savedBot, UUID serverId, String modVersion) {
     }
 
-    private record Delivery(UUID player, UUID conversation, UUID message) {
+    private record Delivery(UUID player, UUID world, UUID conversation, UUID message) {
     }
 
-    private record Prompt(UUID id, String text) {
-    }
-
-    private record Inbox(String player,UUID sessionId) {
+    private record Inbox(String player,UUID sessionId,UUID ack) {
     }
 
     private record Chat(UUID conversationId, UUID messageId, String player, String character, String text,
                         String role, UUID botId, UUID promptId, boolean remember, UUID sessionId,
-                        String actorId, boolean contacts, AvatarSignals.Traits motion, AvatarSignals.Cue cue) {
+                        UUID worldId, UUID serverId, UUID replaceBot, UUID replaceChat, String actorId, boolean contacts, AvatarSignals.Traits motion, AvatarSignals.Cue cue) {
         boolean valid() {
-            if (conversationId==null || player==null || !player.matches("[a-zA-Z0-9_]{1,16}")) return false;
+            if (sessionId==null || conversationId==null || player==null || !player.matches("[a-zA-Z0-9_]{1,16}")) return false;
             if ("start".equals(role) || "stop".equals(role)) return true;
             return (role==null || "assistant".equals(role) || "user".equals(role)) && messageId != null
                     && character != null && !character.isBlank() && character.length() <= 256

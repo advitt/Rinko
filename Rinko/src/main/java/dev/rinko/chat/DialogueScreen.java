@@ -20,6 +20,8 @@ public final class DialogueScreen extends BaseOwoScreen<StackLayout> {
     private int history;
     private final Composer composer=new Composer();
     private final HistoryToggle toggle=new HistoryToggle();
+    private static final int LIMIT=252;
+    private boolean clipped;
     private String draft="";
     private static final int STEP=MessageBubble.STEP;
     private static final int SINGLE=MessageBubble.SINGLE;
@@ -56,7 +58,7 @@ public final class DialogueScreen extends BaseOwoScreen<StackLayout> {
         if (invalid) return;
         String value=field==null?initial:field.getText();
         field=new TextFieldWidget(textRenderer,composer.x()+8,composer.y()+MessageBubble.textInset(textRenderer.fontHeight),composer.width()-29,10,Text.literal("Сообщение"));
-        field.setMaxLength(252);
+        field.setMaxLength(LIMIT);
         field.setDrawsBackground(false);
         field.setEditableColor(0xfffaf6ff);
         field.setFocusUnlocked(false);
@@ -65,6 +67,7 @@ public final class DialogueScreen extends BaseOwoScreen<StackLayout> {
         rows=InputLines.wrap("",field.getWidth(),textRenderer::getWidth);
         field.setChangedListener(s->{
             blink=System.nanoTime();
+            clipped=false;
             if (!s.equals(rows.text())) rows=InputLines.wrap(s,field.getWidth()-2,textRenderer::getWidth);
             hints.setWindowActive(s.startsWith("/"));
             if (s.startsWith("/")) hints.refresh();
@@ -118,11 +121,15 @@ public final class DialogueScreen extends BaseOwoScreen<StackLayout> {
     }
 
     private boolean ready() {
-        return !field.getText().isBlank() && (command() || Conversation.LOCAL.connected());
+        return !field.getText().isBlank() && (command() || (Conversation.LOCAL.connected() && !Conversation.LOCAL.full()));
     }
 
     private void submit() {
         if (!ready()) return;
+        if (clipped) {
+            clipped=false;
+            return; // Never send a truncated paste on the first Enter.
+        }
         var network=client.getNetworkHandler();
         if (network==null) return;
         String raw=field.getText().strip();
@@ -152,10 +159,18 @@ public final class DialogueScreen extends BaseOwoScreen<StackLayout> {
         }
         if (key==GLFW.GLFW_KEY_PAGE_UP || key==GLFW.GLFW_KEY_PAGE_DOWN)
             return mouseScrolled(0,0,0,key==GLFW.GLFW_KEY_PAGE_UP?5:-5);
+        if (isPaste(key)) {
+            int available=LIMIT-field.getText().length()+field.getSelectedText().length();
+            boolean overflow=client.keyboard.getClipboard().length()>available;
+            boolean handled=field.keyPressed(key,scan,mods);
+            clipped=overflow;
+            return handled;
+        }
         return field.keyPressed(key,scan,mods) || super.keyPressed(key,scan,mods);
     }
 
     @Override public boolean charTyped(char character,int modifiers) {
+        if (field.getText().length()==LIMIT && field.getSelectedText().isEmpty()) clipped=true;
         return field.charTyped(character,modifiers);
     }
 
@@ -180,15 +195,28 @@ public final class DialogueScreen extends BaseOwoScreen<StackLayout> {
         return true;
     }
 
+    private String warning() {
+        var chat=Conversation.LOCAL;
+        int left=LIMIT-field.getText().length();
+        return clipped ? "Текст обрезан до 252 знаков. Проверь его."
+                : !command() && !chat.connected() ? "Нет связи. Подключи Minecraft в Ринтаве."
+                : !command() && chat.full() ? "Очередь заполнена. Черновик сохранён."
+                : left<=32 ? "Осталось знаков — "+left
+                : !command() && chat.pending()>0 ? "Ожидают доставки — "+chat.pending() : "";
+    }
+
+    int bubbleBase() { return top()-(warning().isEmpty()?7:24); }
+
     @Override public void render(DrawContext c,int mx,int my,float delta) {
         if (invalid) { close(); return; }
         long now=System.nanoTime();
         layout((now-last)*1e-9);
         last=now;
         int x=composer.x(),y=top();
-        int limit=y-7;
+        int limit=bubbleBase();
         if (bubbleLeft<panelWidth(width)+12) limit=Math.min(limit,bubbleTop-5);
         if (command() && x<panelWidth(width)+12) limit=Math.min(limit,y-83);
+        String warning=warning();
         History.draw(c,limit);
         super.render(c,mx,my,delta);
         if (command()) {
@@ -196,8 +224,12 @@ public final class DialogueScreen extends BaseOwoScreen<StackLayout> {
             c.getMatrices().translate(0,-shift(),0);
             hints.render(c,mx,my+shift());
             c.getMatrices().pop();
-        } else if (!Conversation.LOCAL.connected() && !field.getText().isEmpty())
-            c.drawCenteredTextWithShadow(textRenderer,"Запусти подключение в Rintawa",width/2,y-13,ACCENT);
+        }
+        if (!warning.isEmpty()) {
+            int w=textRenderer.getWidth(warning);
+            round(c,(width-w)/2-5,y-16,w+10,13,5,0xe00b090f);
+            c.drawText(textRenderer,warning,(width-w)/2,y-14,clipped?0xffffca8a:ACCENT,false);
+        }
     }
 
     private final class HistoryToggle extends BaseComponent {

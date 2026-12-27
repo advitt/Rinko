@@ -1,7 +1,7 @@
 """Build the pinned upstream Text Roleplay template with External Events on Windows.
 
-Under references/, check out rtwKit at e4912ac in rtwKit-e4912ac with
-core.autocrlf=false. Install Rintawa dev.95 using RintawaSetup.exe. Use Git for Windows, Python 3.11+, Node 24 and the
+Under references/, check out rtwKit at 8def14d in rtwKit-8def14d with
+core.autocrlf=false. Install Rintawa dev.103 using RintawaSetup.exe. Use Git for Windows, Python 3.11+, Node 24 and the
 Rust toolchain specified by the kit. Run this script before build.ps1 -Dev.
 """
 import argparse
@@ -14,9 +14,9 @@ import tempfile
 import tomllib
 
 root = Path(__file__).resolve().parent
-kit = root.parent / "references/rtwKit-e4912ac"
-core = Path(os.environ["LOCALAPPDATA"]) / "Programs/Rintawa/rintawa.exe"
-revision = "e4912ac649992e1fc5d20c082261249fcca05f9f"
+kit = root.parent / "references/rtwKit-8def14d"
+core = Path(os.environ.get("RINTAWA_BINARY") or Path(os.environ["LOCALAPPDATA"]) / "Programs/Rintawa/rintawa.exe").resolve()
+revision = "8def14d292b3cefd37b6636950c08eafb36c7453"
 artifacts = kit / "native-dev-artifacts"
 
 
@@ -31,7 +31,7 @@ def build_packages(resume=False):
     if not bash.is_file():
         raise FileNotFoundError(bash)
     if not resume or not (kit / "node_modules/vite").exists():
-        run("npm.cmd", "ci", "--no-audit", "--no-fund")
+        run("npm.cmd", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
     run("cargo", "build", "--locked", "-p", "rtwkit-registry-tool")
     # Package scripts also run cargo, which may relink the active executable.
     builder = kit / "target/registry-builder.exe"

@@ -1,2 +1,5 @@
 entry = "web/index.html"
-title = "Minecraft"
+title = "Rinko"
+[[contributions]]
+point = "rintawa/ui/navigation/v1"
+payload = '{"scope":"world","id":"rinko-minecraft","title":"Rinko","order":50,"icon":"grid","presentation":"drawer"}'

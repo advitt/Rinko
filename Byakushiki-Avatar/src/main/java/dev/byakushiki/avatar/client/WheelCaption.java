@@ -35,9 +35,9 @@ final class WheelCaption implements AutoCloseable {
     float prepare(String label,float pixelsPerUnit,float captionScale) {
         float density=pixelsPerUnit*captionScale;
         var renderer=MinecraftClient.getInstance().textRenderer;
-        fontScale=pixelScale(density,renderer.fontHeight);
+        fontScale=Math.max(pixelsPerUnit>=.45f ? 2 : 1,pixelScale(density,renderer.fontHeight));
         int h=Math.max(14*fontScale,Math.round(44*density));
-        int max=Math.max(1,Math.round(390*density));
+        int max=Math.max(1,Math.round(440*density));
         text=label;
         textWidth=renderer.getWidth(label);
         while (fontScale>1 && textWidth*fontScale+h>max) fontScale--;

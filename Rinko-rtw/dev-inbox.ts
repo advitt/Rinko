@@ -104,7 +104,7 @@ export function createDevInbox(client: Client, chats: DomainClient) {
       });
     }
     // A lost admission acknowledgement must never start a second run.
-    if (!operation) return;
+    if (!operation) throw new Error('Запуск ответа не подтверждён. Повторная отправка отключена.');
     try {
       await checkpoint({ ...receipt, admission: undefined, operation });
       const result = await execution.observe(operation, signal);

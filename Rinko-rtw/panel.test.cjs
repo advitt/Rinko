@@ -6,15 +6,30 @@ const assert = require('node:assert/strict');
 
 function host() {
   const mock = window.mock = {
-    online: true, allowed: false, requests: 0, approvals: [], sent: [], players: ['Alex'],
+    online: true, allowed: false, installerRequests: [], listeners: [], requests: 0, approvals: [], sent: [], players: ['Alex'],
     bots: [{id: 'rin', name: 'Рин'}, {id: 'yuki', name: 'Юки'}],
     actors: {a: ['Рин', 'Юки'], b: ['Сия'], c: []}, title: {a: 'Дом у озера', b: 'Экспедиция', c: 'Пустая сцена'},
   };
   window.mockConnect = async () => ({
     initialState: {}, getState: async () => ({}), setState: async state => { mock.saved = state; },
-    onPermissionsChanged: callback => { mock.changed = callback; },
+    onPermissionsChanged: callback => { mock.listeners.push(callback); mock.changed=()=>mock.listeners.forEach(f=>f()); },
     request: async (method, args) => {
+      if (method === 'asset-store.begin-upload') { mock.bytes=''; return 'asset'; }
+      if (method === 'asset-store.append-upload') { mock.bytes+=atob(args.bytes); return; }
+      if (method === 'asset-store.finish-upload') {
+        const bytes=Uint8Array.from(mock.bytes, s=>s.charCodeAt(0));
+        const sha=await crypto.subtle.digest('SHA-256',bytes);
+        const digest=Array.from(new Uint8Array(sha),b=>b.toString(16).padStart(2,'0')).join('');
+        return {digest:'sha256:'+digest,size:String(bytes.length),mediaType:'application/octet-stream'};
+      }
+      if (method === 'ui.asset-download') { mock.download=args.name; return; }
+      if (method === 'ui.asset-download-status') return {status: mock.download.endsWith('.jar') ? 'idle':'ready'};
       if (method !== 'ui.request-permissions') throw Error(method);
+      if (args.httpOrigins?.[0]==='http://127.0.0.1:18765') {
+        mock.canOpen=true;
+        setTimeout(()=>mock.changed(),20);
+        return;
+      }
       mock.requests++;
       mock.allowed = true;
       mock.changed();
@@ -23,6 +38,12 @@ function host() {
       const arg = JSON.parse(new TextDecoder().decode(data));
       const reply = v => [new TextEncoder().encode(JSON.stringify(v))];
       const ok = value => reply({ok: true, value});
+      if (arg.open_installer) {
+        mock.installerRequests.push(arg);
+        if (!mock.canOpen) return reply({error:'permission-required'});
+        if (mock.installerOffline) return reply({error:'unreachable'});
+        return reply(arg.open_installer.check_only ? {opened:true} : {opening:true});
+      }
       switch (arg.method) {
         case 'list':
           return ok({items: (arg.after ? ['b','c'] : ['a']).map(id =>
@@ -36,6 +57,7 @@ function host() {
         case 'page': return ok({items: []});
       }
       if (arg.active_chat) return reply({chat: {conversation:'a', title: mock.title.a}});
+      if (arg.chat?.role==='stop' && mock.brokenStop) return reply({error:'unreachable'});
       if (arg.chat && mock.offlinePlayer) return reply({error:'player-offline'});
       if (arg.chat?.role === 'start' && arg.chat.remember && mock.noWorldSave)
         return reply({error:'binding-unavailable'});
@@ -51,7 +73,7 @@ function host() {
       }
       if (!mock.online) return reply({error:'unreachable'});
       if (!mock.allowed) return reply({error:'permission-required'});
-      return reply({status: {players: mock.players, bots: mock.bots, controlEnabled: true}});
+      return reply({status: {players: mock.players, bots: mock.bots, savedBot:mock.savedBot, controlEnabled: true}});
     },
   });
 }
@@ -60,8 +82,20 @@ async function test(page) {
   const read = path => readFileSync(path, 'utf8');
   const js = read('build/dev/main.js');
   assert.match(js, /await connectPanel\(/);
-  const files = {
-    '/': ['text/html', read('package/web/index.html')],
+  const files={};
+  const file = (name,bytes,theme) => {
+    const key=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+    files['/payload-'+key+'.js']=['text/javascript','export default "'+bytes.toString('base64')+'";'];
+    return {name,size:bytes.length,parts:[key],digest:'sha256:'+key,theme};
+  };
+  const fake=Buffer.alloc(208);
+  fake.writeUInt32LE(0x04034b50,0);
+  fake.write('Rinko.themeR1|A'+'|000000'.repeat(12),30);
+  fake.writeUInt32LE(0x02014b50,129);
+  const catalog = [11,10,9,8,7].map(n=>({version:'0.2.83-hug.'+n,minecraft:'1.21.1',
+    zip:file('test'+n+'.zip',fake,{start:0,central:129,length:88}),jar:file('test'+n+'.jar',Buffer.from('jar'))}));
+  Object.assign(files,{
+    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.17').replace('__RINKO_CATALOG__', JSON.stringify(catalog).replaceAll('"','&quot;'))],
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
       function testConnect(onTheme) {
@@ -73,7 +107,7 @@ async function test(page) {
         return window.mockConnect();
       }
     `],
-  };
+  });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => {
@@ -97,7 +131,15 @@ async function test(page) {
   assert.equal(await page.locator('#conversation option').count(), 3);
   assert.match(await label('toggle'), /Разрешить/);
   assert.equal(await label('hint'), '');
-  await page.screenshot({path:'build/dev/permission.png'});
+  assert.equal(await page.isVisible('#world-info'),false);
+  assert.equal(await label('world-label'),'');
+  assert.equal(await page.isVisible('#open-note'),false);
+  await page.screenshot({path:'build/dev/permission.png',fullPage:true});
+  await page.evaluate(()=>window.setTheme('light'));
+  await page.setViewportSize({width:350,height:690});
+  await page.screenshot({path:'build/dev/access10.png',fullPage:true});
+  await page.evaluate(()=>window.setTheme('dark'));
+  await page.setViewportSize({width:520,height:430});
   await click('toggle');
   assert.equal(await page.evaluate(() => mock.requests), 1);
   assert.equal(await page.evaluate(() => mock.sent.length), 0);
@@ -120,7 +162,7 @@ async function test(page) {
   await page.screenshot({path:'build/dev/panel.png'});
   await page.evaluate(() => window.setTheme('light'));
   await page.setViewportSize({width:320,height:680});
-  await page.click('summary');
+  await page.click('#settings summary');
   assert.match(await label('reactions-setting'), /Реакции на действия игрока/);
   assert.equal(await page.isChecked('#reactions'), false);
   assert.equal(await page.isChecked('#remember'), true);
@@ -135,7 +177,7 @@ async function test(page) {
   assert.equal(await page.evaluate(() => mock.approvals[0].bot), 'yuki');
   await click('toggle');
   assert.equal(await page.isChecked('#remember'), true);
-  await page.click('summary');
+  await page.click('#settings summary');
   await page.uncheck('#remember');
   await select('conversation', 'c');
   assert.ok(await page.isDisabled('#toggle'));
@@ -154,7 +196,7 @@ async function test(page) {
   assert.equal(await page.evaluate(() => mock.sent.length), 4);
   await page.evaluate(() => { mock.online = false; });
   await click('refresh');
-  assert.match(await label('errors'), /Открой мир/);
+  assert.match(await label('world-label'), /Жду запуска мира/);
   assert.equal(await value('conversation'), 'c');
   await page.evaluate(() => { mock.online = true; mock.bots = []; });
   await click('refresh');
@@ -184,7 +226,8 @@ async function test(page) {
   await click('toggle');
   assert.match(await label('errors'), /Игрок вышел/);
   assert.equal(await page.evaluate(() => mock.saved.conversation), 'c');
-  assert.ok(await page.evaluate(() => mock.queueCleared && mock.actionsCleared));
+  // An offline player must never receive a tool grant.
+  assert.ok(await page.evaluate(() => mock.queueCleared && !mock.approvals.some(a=>a.player==='Sam')));
   await page.evaluate(() => { mock.offlinePlayer = false; });
   await click('toggle');
   assert.equal(await page.evaluate(() => mock.sent.at(-1).player), 'Sam');
@@ -196,7 +239,7 @@ async function test(page) {
   await page.evaluate(() => { mock.bots.push({id:'yuki', name:'Юки'}); });
   await click('refresh');
   await select('bots', 'yuki');
-  await page.click('summary');
+  await page.click('#settings summary');
   assert.equal(await page.isChecked('#remember'), false);
   await page.check('#remember');
   assert.match(await label('hint'), /будет заменена/);
@@ -215,6 +258,76 @@ async function test(page) {
   assert.match(await label('connection-detail'), /Только на этот сеанс/);
   assert.equal(await page.evaluate(() => mock.sent.at(-1).remember), false);
   await click('toggle');
+  await page.evaluate(()=>{ mock.noWorldSave=false;mock.bots=[{id:'yuki',name:'Юки'}];mock.savedBot={id:'rin',name:'Рин',boundConversation:'a'}; });
+  await click('refresh');
+  assert.equal(await page.isChecked('#remember'),false);
+  if(!await page.isVisible('#remember')) await page.click('#settings summary');
+  await page.check('#remember');
+  assert.match(await label('hint'),/Рин.*Юки/);
+  await page.check('#reactions');
+  await select('conversation','a');
+  assert.equal(await page.isChecked('#remember'),false);
+  assert.equal(await page.isChecked('#reactions'),false);
+  await click('toggle');
+  await page.evaluate(()=>{mock.brokenStop=true;});
+  await click('toggle');
+  assert.match(await label('errors'),/отключение/);
+  assert.match(await label('toggle'),/Повторить/);
+  await page.evaluate(()=>{mock.brokenStop=false;});
+  await click('toggle');
+  assert.equal(await label('status'),'Готово к подключению');
+  // Show the offline installer without a running world. A late world and
+  // a later bot spawn must not require a button click, or start an AI run.
+  const sent = await page.evaluate(() => { mock.online=false; return mock.sent.length; });
+  await click('refresh');
+  assert.ok(await page.isVisible('#install'));
+  assert.equal(await page.locator('#release option').count(),5);
+  assert.equal(await page.evaluate(()=>mock.installerRequests.length),0);
+  await page.click('#open-installer');
+  await page.waitForFunction(()=>mock.installerRequests.length >= 3 && !document.querySelector('#open-installer').disabled);
+  assert.equal(await page.isVisible('#open-note'),false);
+  assert.equal(await label('open-note'),'');
+  assert.match(await label('open-installer'),/Открыть установщик/);
+  assert.ok(await page.evaluate(()=>document.querySelector('#download-kit').getBoundingClientRect().top -
+    document.querySelector('#open-installer').getBoundingClientRect().bottom <= 9));
+  const requests=await page.evaluate(()=>mock.installerRequests);
+  assert.equal(requests.length,3);
+  assert.equal(requests[1].open_installer.check_only,false);
+  assert.equal(requests[2].open_installer.check_only,true);
+  assert.equal(requests[1].port,18765);
+  assert.equal(requests[1].open_installer.version,'0.2.83-hug.11');
+  assert.match(requests[1].open_installer.colors,/^R1\|L/);
+  await page.selectOption('#release','0.2.83-hug.7');
+  await page.evaluate(()=>{mock.installerOffline=true;});
+  await page.click('#open-installer');
+  await page.waitForFunction(()=>document.querySelector('#open-note').textContent.includes('ZIP'));
+  assert.equal(await page.evaluate(()=>mock.installerRequests.at(-1).open_installer.version),'0.2.83-hug.7');
+  assert.ok(await page.isEnabled('#download-kit'));
+  await page.click('#download-jar');
+  await page.waitForFunction(() => !document.querySelector('#download-jar').disabled);
+  assert.equal(await page.evaluate(() => mock.download),'test7.jar');
+  assert.match(await label('download-notice'),/отменено/);
+  await page.selectOption('#release','0.2.83-hug.10');
+  await page.click('#download-kit');
+  await page.waitForFunction(() => !document.querySelector('#download-kit').disabled);
+  assert.equal(await page.evaluate(() => mock.download),'test10.zip');
+  assert.match(await label('download-notice'),/Rinko-Setup/);
+  assert.match(await page.evaluate(()=>mock.bytes.slice(41,129)),/^R1\|L\|f7f5ff\|ffffff/);
+  await page.evaluate(()=>window.setTheme('dark'));
+  await page.click('#download-kit');
+  await page.waitForFunction(() => !document.querySelector('#download-kit').disabled);
+  assert.match(await page.evaluate(()=>mock.bytes.slice(41,129)),/^R1\|D\|151222\|211b35/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.evaluate(()=>{ mock.bots=[]; mock.online=true; mock.players=['Alex']; });
+  await page.waitForFunction(() => document.querySelector('#world-label').textContent.includes('Мир найден'),null,{timeout:6500});
+  await idle();
+  assert.ok(await page.isHidden('#install'));
+  assert.match(await label('hint'),/bot spawn/);
+  await page.evaluate(()=>{ mock.bots=[{id:'new-id',name:'NewBot'}]; });
+  await page.waitForFunction(()=>document.querySelector('#bots').value==='new-id',null,{timeout:6500});
+  assert.equal(await page.evaluate(() => mock.sent.length),sent);
+  await page.click('#show-install');
+  assert.ok(await page.isVisible('#install'));
   assert.deepEqual(errors, []);
   console.log('Minecraft panel OK');
 }

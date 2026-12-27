@@ -43,7 +43,9 @@ public final class ChatHud implements ClientModInitializer {
     private static Row wrap(Conversation.Line line,int limit,WeakHashMap<Conversation.Line,Row> cache) {
         var row=cache.get(line);
         if (row==null || row.limit()!=limit) {
-            var lines=MC.textRenderer.wrapLines(Text.literal(line.text()),limit);
+            String text=!line.mine() && !line.name().isBlank() && (cache==rows || line.bot()==null)
+                    ? line.name()+" · "+line.text() : line.text();
+            var lines=MC.textRenderer.wrapLines(Text.literal(text),limit);
             row=new Row(lines,lines.stream().mapToInt(MC.textRenderer::getWidth).max().orElse(0),limit);
             cache.put(line,row);
         }
@@ -106,7 +108,7 @@ public final class ChatHud implements ClientModInitializer {
                 return;
             }
             int w=c.getScaledWindowWidth(),h=c.getScaledWindowHeight();
-            int base=(MC.currentScreen instanceof DialogueScreen dialog?dialog.top():inputY(MC,h))-7;
+            int base=MC.currentScreen instanceof DialogueScreen dialog?dialog.bubbleBase():historyBottom;
             var row=wrap(line,Math.min(164,w/2-18),previews);
             int bw=MessageBubble.bubbleWidth(row,true);
             int bh=MessageBubble.bubbleHeight(Math.min(row.size(),4));

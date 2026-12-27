@@ -1,9 +1,9 @@
 import {readFileSync} from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import react from '../references/rtwKit-e4912ac/node_modules/@vitejs/plugin-react/dist/index.js';
+import react from '../references/rtwKit-8def14d/node_modules/@vitejs/plugin-react/dist/index.js';
 
 const profile = JSON.parse(readFileSync(new URL('./dev-profile.json', import.meta.url), 'utf8'));
-const chat = new URL('../references/rtwKit-e4912ac/packages/chat/', import.meta.url);
+const chat = new URL('../references/rtwKit-8def14d/packages/chat/', import.meta.url);
 const entry = fileURLToPath(new URL('src/main.tsx', chat)).replaceAll('\\', '/');
 const marker = '  const selectedConversation = conversation ?? rows.find(row => row.id === selected)?.conversation ?? null;';
 
@@ -26,11 +26,11 @@ export default {
         if (source.split(before).length !== 2) throw new Error('Chat hook changed: ' + before);
         source = source.replace(before, after);
       }
-      patch('recovery?: string, resume?: Resume) => {',
-            'recovery?: string, resume?: Resume, fromComposer = false) => {');
-      patch('await generate(selected, ids[0]);','await generate(selected, ids[0], undefined, undefined, true);');
+      patch('recovery?: string, resume?: Resume, requestedSubject?:string) => {',
+            'recovery?: string, resume?: Resume, requestedSubject?:string, fromComposer = false) => {');
+      patch('await sendTurn(selected,ids[0]);','await generate(selected,ids[0],undefined,undefined,nextSpeaker?.actorId,true);');
       patch("      const bindings: ReplyBindings =", `      let minecraftActor: string | undefined;
-      if (fromComposer && userMessageId && bridge.current &&
+      if (!requestedSubject && fromComposer && userMessageId && bridge.current &&
           (config.profileId === '${profile.stockProfileId}' || config.profileId === '${profile.profileId}')) {
         const client = bridge.current;
         try {
@@ -46,8 +46,8 @@ export default {
       const bindings: ReplyBindings =`);
       patch('execution.current.begin(config.profileId, config.inputSchema, {',
             "execution.current.begin(minecraftActor ? '" + profile.profileId + "' : config.profileId, config.inputSchema, {");
-      patch('config: resume ? { ...config.config, maxOutputs: 1 } : config.config,',
-            'config: minecraftActor ? {...config.config,characterExpressions:true} : resume ? { ...config.config, maxOutputs: 1 } : config.config,');
+      patch('config: resume||requestedSubject ? { ...config.config, maxOutputs: 1 } : config.config,',
+            'config: minecraftActor ? {...config.config,characterExpressions:true} : resume||requestedSubject ? { ...config.config, maxOutputs: 1 } : config.config,');
       patch('request: { conversationId: id, trigger: userMessageId',
             'request: { ...(minecraftActor ? {minecraftActor} : {}), conversationId: id, trigger: userMessageId');
       return source.replace(marker, `${marker}

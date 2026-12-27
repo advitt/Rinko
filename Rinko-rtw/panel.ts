@@ -1,3 +1,4 @@
+import { setupDownloads } from './downloads';
 import { chooseExecutor } from './executor.mjs';
 import { connectPanel } from '@rintawa/bridge';
 import { DomainClient } from '@rintawa/domain';
@@ -8,7 +9,7 @@ import { minecraftRequest } from './minecraft-client';
 declare const RINTAWA_DEV: boolean;
 
 type Bot = { id: string; name: string; boundConversation?: string };
-type Game = { bots: Bot[]; players: string[]; controlEnabled: boolean };
+type Game = { bots: Bot[]; players: string[]; controlEnabled: boolean; savedBot?: Bot; serverId?:string; modVersion?:string };
 type Row = { id: string; conversation: { title: string; characterId?: string | null } };
 type Actor = { actorId: string; name: string };
 type Choice = { id: string; label: string };
@@ -82,13 +83,24 @@ async function startPanel() {
       root.style.setProperty('--' + key, palette[key]);
     }
   });
-  const sync = await createChatSync(client, error => report('chat', error));
+  const showInstall = RINTAWA_DEV ? setupDownloads(client) : undefined;
+  const skip=element<HTMLButtonElement>('skip');
+  const sync = await createChatSync(client, error => {
+    report('chat',error);
+    skip.hidden=!sync.blocked;
+  });
+  skip.onclick=async()=>{
+    skip.disabled=true;
+    try { await sync.skip(); }
+    catch (error) { report('chat',message(error)); }
+    finally { skip.disabled=false; }
+  };
   const actions = createActions(client, error => report('tools', error), error => report('poll', error));
   const chats = new DomainClient(client, 'rintawa/chat/v1');
   const characters = new DomainClient(client, 'rintawa/character/v2');
   const workflow = new DomainClient(client, 'rintawa/roleplay/v2');
   const scenes = new DomainClient(client, 'rintawa/scenes/v2');
-  port.value = client.initialState.port || (RINTAWA_DEV ? '8765' : '8767');
+  port.value = String(sync.lastPort || client.initialState.port || (RINTAWA_DEV ? '8765' : '8767'));
   for (const id of ['executor-setting','motion-setting','reactions-setting']) element(id).hidden = !RINTAWA_DEV;
 
   let busy = false, running = false, permission = false, permissionsChanged = false;
@@ -100,6 +112,13 @@ async function startPanel() {
   let autoActor: Actor | undefined;
   let manualChat = '', manualBot = '', manualPlayer = '';
   let replacement = '';
+  let savedBot:Bot|undefined;
+  let stoppingFailed=false;
+  let discovery=0, misses=0, editedAt=-Infinity;
+  let reactionPair='';
+  function reactionKey() {
+    return [port.value,game?.serverId,conversations.value,bots.value,player.value,selectedActor()].join('/');
+  }
 
   async function listChats() {
     const items: Row[] = [];
@@ -140,6 +159,7 @@ async function startPanel() {
   }
 
   function render() {
+    if (!actorLoading && reactionPair!==reactionKey()) reactions.checked=false;
     const bot = game?.bots.find(b => b.id === bots.value);
     const picking = busy || running;
     const chatOnly = RINTAWA_DEV && executor.value === '';
@@ -157,25 +177,38 @@ async function startPanel() {
     port.disabled = remember.disabled = picking;
     toggle.disabled = busy || actorLoading || (!running && !permission && !empty && !ready);
     toggle.classList.toggle('secondary', running);
-    toggle.textContent = running ? 'Отключить' : permission ? 'Разрешить доступ к Minecraft' :
+    toggle.textContent = stoppingFailed ? 'Повторить отключение' : running ? 'Отключить' : permission ? 'Разрешить доступ к Minecraft' :
       !game ? 'Проверить подключение' : empty ? 'Проверить ещё раз' : 'Подключить';
+    element('world-info').hidden = running || permission;
+    element('world-info').dataset.found = String(!!game);
+    element('world-label').textContent = game
+      ? 'Мир найден' + (game.modVersion ? ' · Ринко ' + game.modVersion : '')
+      : permission ? ''
+      : 'Жду запуска мира на порту ' + port.value + '. Оставь панель открытой, и Rinko найдёт игру автоматически.';
+    showInstall?.(!!game, running);
+    element('pair-fields').hidden = !game;
+    for (const id of ['motion-setting','reactions-setting']) element(id).hidden = !RINTAWA_DEV || !game;
+    if (!game) element('remember-setting').hidden = true;
     if (busy || running) return;
     let message = '';
     if (permission || !game) message = '';
-    else if (!game.players.length) message = 'Войди в мир Minecraft и обнови список.';
-    else if (!game.bots.length) message = 'Создай бота командой /bot spawn Rinko и нажми «Обновить».';
+    else if (!game.players.length) message = 'Войди в мир Minecraft. Игрок появится в списке автоматически.';
+    else if (!game.bots.length) message = 'Создай бота командой /bot spawn Rinko. Он появится здесь автоматически.';
     else if (!rows.length) message = 'Создай диалог в Chat и нажми «Обновить».';
     else if (!conversations.value) message = 'Выбери чат Ринтавы для подключения.';
     else if (!bot) message = 'Выбери бота в Minecraft.';
     else if (!player.value) message = 'Выбери своего игрока.';
     else if (actorLoading) message = 'Загрузка участников…';
     else if (RINTAWA_DEV && !chatOnly && !selectedActor()) message = 'Выбери персонажа или режим «Только переписка».';
-    else if (replacement && remember.checked) message = 'При подключении прежняя привязка в этом мире будет заменена.';
+    else if (replacement && remember.checked && savedBot) {
+      const old=rows.find(row=>row.id===savedBot?.boundConversation)?.conversation.title || savedBot.boundConversation;
+      message='Привязка '+savedBot.name+' / '+old+' будет заменена на '+bot.name+' / '+rows.find(row=>row.id===conversations.value)?.conversation.title+'.';
+    }
     else if (chatOnly) message = 'Только переписка. Игровые задания и реакции отключены.';
     else if (bot.boundConversation === conversations.value) message = 'Бот и чат уже сохранены. Отвязать — /rin-unbind.';
     hint.textContent = message;
-    state(ready ? 'Готово к подключению' : permission ? 'Нужен доступ' : game ? 'Настройка подключения' : 'Нет связи с игрой',
-          ready ? 'online' : !game && !permission ? 'error' : '');
+    state(ready ? 'Готово к подключению' : permission ? 'Нужен доступ' : game ? 'Настройка подключения' : 'Ожидание мира',
+          ready ? 'online' : !game && !permission ? 'waiting' : '');
   }
 
   async function loadActors(prior = 'auto') {
@@ -229,7 +262,7 @@ async function startPanel() {
     options(bots, available.map(b => ({id: b.id, label: b.name})), bot?.id ?? '',
       permission ? 'Нужен доступ к игре' : !game ? 'Нет связи' : available.length ? 'Выбери бота' : 'Нет ботов');
     // A Minecraft save has one companion. Never carry consent to replace it to another pair.
-    const saved = available.find(b => b.boundConversation);
+    const saved = savedBot = game?.savedBot ?? available.find(b => b.boundConversation);
     const same = !!saved && saved.id === bots.value && saved.boundConversation === conversations.value;
     const conflict = saved && !same ? [saved.id, saved.boundConversation, bots.value, conversations.value].join('/') : '';
     if (replacement !== conflict) remember.checked = !conflict;
@@ -241,12 +274,13 @@ async function startPanel() {
     element('player-setting').hidden = names.length < 2;
   }
 
-  async function discover(connect: boolean) {
+  async function discover(connect: boolean, probed?: Discovery) {
     if (busy || running || !port.reportValidity()) return;
     busy = true;
+    discovery++;
     const requestAccess = connect && permission;
     const target = port.valueAsNumber;
-    const before = {chat: conversations.value, bot: bots.value, player: player.value, actor: selectedActor(), mode: executor.value};
+    const before = {server:game?.serverId, chat: conversations.value, bot: bots.value, player: player.value, actor: selectedActor(), mode: executor.value};
     ++actorRequest;
     actorLoading = false;
     errors.clear();
@@ -262,7 +296,7 @@ async function startPanel() {
         }),
         minecraftRequest<{chat?: {conversation: string; title: string}}>(client, {port: target, active_chat: true})
           .catch(() => undefined),
-        minecraftRequest<Discovery>(client, {port: target}).catch((error: unknown) => ({error: message(error)} as Discovery)),
+        probed ?? minecraftRequest<Discovery>(client, {port: target}).catch((error: unknown) => ({error: message(error)} as Discovery)),
       ]);
       rows = list;
       active = focused?.chat?.conversation ?? '';
@@ -272,12 +306,17 @@ async function startPanel() {
       }
       permission = reply.error === 'permission-required';
       game = reply.status;
-      if (!game && !permission) report('game', friendly[reply.error ?? ''] || reply.error || 'Мод Rinko не ответил.');
+      if (game?.serverId && before.bot && game.serverId!==before.server) {
+        manualBot='';
+        remember.checked=false;
+        reactions.checked=false;
+      }
+      if (!game && !permission && reply.error !== 'unreachable') report('game', friendly[reply.error ?? ''] || reply.error || 'Мод Rinko не ответил.');
       if (game && !game.bots.some(b => b.id === manualBot)) manualBot = '';
       if (game && !game.players.includes(manualPlayer)) manualPlayer = '';
       if (!rows.some(row => row.id === manualChat)) manualChat = '';
       choosePair();
-      const changed = (before.chat && before.chat !== conversations.value)
+      const changed = (before.bot && before.server!==game?.serverId) || (before.chat && before.chat !== conversations.value)
         || (before.bot && before.bot !== bots.value) || (before.player && before.player !== player.value);
       await loadActors(before.mode === '' || !changed ? before.mode : 'auto');
       if (!connect) return;
@@ -301,9 +340,11 @@ async function startPanel() {
       if (!bot || !conversation || !player.value || (RINTAWA_DEV && executor.value !== '' && !actorId)) return;
       const link = {port: target, conversation, botId: bot.id, player: player.value, actorId,
         motion: actorId ? motion.value : undefined, remember: remember.checked && bot.boundConversation !== conversation,
+        serverId:game.serverId, replaceBot:replacement ? savedBot?.id : undefined,
+        replaceChat:replacement ? savedBot?.boundConversation : undefined,
         reactions: !!actorId && reactions.checked};
-      if (!RINTAWA_DEV || actorId) await actions.start(link);
       const chat = await sync.start(link);
+      if (!RINTAWA_DEV || actorId) await actions.start(link);
       running = true;
       state('Подключено', 'online');
       const info: [string, string][] = [['Чат', chat.title], ['Бот', bot.name], ['Игрок', link.player]];
@@ -334,12 +375,21 @@ async function startPanel() {
     render();
     state('Отключение…', 'busy');
     const results = await Promise.allSettled([sync.stop(), actions.stop()]);
-    running = busy = false;
-    errors.clear();
-    motion.value = '';
-    await discover(false);
+    busy = false;
     const failure = results.find(result => result.status === 'rejected');
-    if (failure?.status === 'rejected') report('connection', message(failure.reason));
+    stoppingFailed=failure?.status==='rejected';
+    if (failure?.status === 'rejected') {
+      state('Отключение не подтверждено','error');
+      report('connection',message(failure.reason));
+      render();
+      return;
+    }
+    running=false;
+    skip.hidden=true;
+    reactions.checked=false;
+    reactionPair='';
+    motion.value='';
+    await discover(false);
   }
 
   toggle.onclick = () => { if (!busy) void (running ? stop() : discover(true)); };
@@ -369,8 +419,13 @@ async function startPanel() {
     render();
   };
   remember.onchange = render;
+  reactions.onchange = () => { reactionPair=reactions.checked ? reactionKey() : ''; };
+
   port.oninput = () => {
+    discovery++;
+    editedAt=performance.now();
     permission = false;
+    reactions.checked=false;
     report('game', '');
     report('connection', '');
     manualBot = manualPlayer = '';
@@ -380,6 +435,32 @@ async function startPanel() {
   };
   port.onkeydown = event => { if (event.key === 'Enter') void discover(false); };
   await discover(false);
+  // Probe only the chosen loopback port. A status change can update the
+  // picker, but can never start a chat, approve tools or replace a companion.
+  let checking = false;
+  const watch = window.setInterval(async () => {
+    if (checking || busy || running || permission || actorLoading || document.hidden ||
+        !port.validity.valid || performance.now()-editedAt < 1000) return;
+    const generation = discovery;
+    const target = port.valueAsNumber;
+    checking = true;
+    try {
+      const reply = await minecraftRequest<Discovery>(client, {port:target});
+      if (generation !== discovery || busy || running || actorLoading || port.valueAsNumber !== target) return;
+      // Transient failures are common during world load. Keep a valid
+      // selection until the mod confirms that the old server is gone.
+      if (reply.error === 'busy') return;
+      if (game && reply.error === 'unreachable') {
+        if (++misses < 2) return;
+      }
+      misses = 0;
+      if (reply.error === 'permission-required' || JSON.stringify(game) !== JSON.stringify(reply.status)) {
+        await discover(false, reply);
+      }
+    } catch { /* The world backend may still be starting. */ }
+    finally { checking = false; }
+  }, 3000);
+  window.addEventListener('pagehide', () => window.clearInterval(watch), {once:true});
 }
 
 function message(error: unknown) {

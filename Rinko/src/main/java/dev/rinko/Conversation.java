@@ -12,6 +12,10 @@ public final class Conversation {
     private volatile List<Line> view=List.of();
     record Gesture(UUID id,UUID botId,UUID conversationId,String kind,String zone,String type,String result) {}
     private UUID conversation;
+    private UUID world;
+    private volatile long lastSeen;
+    private volatile int pending;
+    private boolean timed;
     private Gesture gesture;
     private long gestureTime;
 
@@ -36,13 +40,20 @@ public final class Conversation {
     private volatile boolean enabled;
 
     public List<Line> history() { return view; }
-    public boolean connected() { return connected; }
+    public boolean connected() { return connected && (!timed || System.nanoTime()-lastSeen<ChatMailbox.LEASE); }
+    void queued(int count) { pending=count; }
+    public int pending() { return pending; }
+    public boolean full() { return pending>=ChatMailbox.CAPACITY; }
+    public void heartbeat(long now,int count) { lastSeen=now; pending=count; }
     public boolean enabled() { return enabled; }
 
     void reset(boolean active) {
         enabled=active;
         connected=false;
         conversation=null;
+        world=null;
+        pending=0;
+        timed=false;
         gesture=null;
         lines.clear();
         view=List.of();
@@ -51,6 +62,16 @@ public final class Conversation {
     void start(UUID id) {
         reset(true);
         conversation=id;
+        connected=true;
+    }
+
+    void resume(UUID worldId, UUID id, long now, int count) {
+        if (!id.equals(conversation) || !java.util.Objects.equals(worldId,world)) reset(true);
+        world=worldId;
+        conversation=id;
+        gesture=null;
+        heartbeat(now,count);
+        timed=true;
         connected=true;
     }
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Minecraft</title>
+  <title>Rinko</title>
   <link rel="stylesheet" href="./panel.css">
 </head>
 <body>
@@ -21,16 +21,49 @@
         <path fill="#cbeb84" d="m17 6 4-2 6 3-4 2z"/>
       </svg>
       <div>
-        <h1>Minecraft</h1>
+        <h1>Подключение</h1>
         <p id="status" role="status">Загрузка…</p>
       </div>
-      <button id="refresh" class="secondary" type="button" disabled title="Обновить список чатов и ботов" aria-label="Обновить чаты и ботов">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1.5 7M20 4v6h-6"/></svg>
-        <span>Обновить</span>
+      <button id="refresh" class="icon" type="button" disabled title="Обновить" aria-label="Обновить чаты и ботов">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1.5 7M20 4v6h-6"/></svg>
       </button>
     </header>
+    <section id="install" hidden data-versions="__RINKO_CATALOG__" aria-labelledby="install-title">
+      <div class="install-head"><h2 id="install-title">Мод для Minecraft</h2><span class="platform">Fabric</span></div>
+      <p class="muted">Java 21 · Fabric Loader 0.16.7+</p>
+      <label>Версия Rinko<select id="release"></select></label>
+      <button id="open-installer" type="button" aria-describedby="open-note" title="Для комплекта Rinko на Windows">
+        <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M14 4h6v6m0-6-10 10M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>
+        <span>Открыть установщик</span>
+      </button>
+      <p id="open-note" role="status"></p>
+      <button id="download-kit" class="secondary" type="button">
+        <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+        <span>Скачать комплект</span><small id="kit-size"></small>
+      </button>
+      <button id="download-jar" type="button">
+        <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5V7Zm0 0 9 5 9-5M12 12v10M7 5l9 5"/></svg>
+        <span>Только мод</span><small id="jar-size"></small>
+      </button>
+      <progress id="download-progress" max="100" aria-label="Подготовка файла" hidden></progress>
+      <p id="download-notice" role="status"></p>
+      <details class="guide">
+        <summary>Как установить мод</summary>
+        <ol>
+          <li>Закрой игру и лаунчер. Если запустил Ринтаву через <b>start-windows.cmd</b>, нажми «Открыть установщик».</li>
+          <li>Если у тебя только расширение, скачай комплект, распакуй ZIP и открой <b>Rinko-Setup.exe</b>.</li>
+          <li>Выбери готовую сборку или создай новую. Проверь список изменений и подтверди установку.</li>
+          <li>Разреши подключение в этой панели и войди в мир Minecraft.</li>
+        </ol>
+        <p class="muted">В других системах перенеси три JAR из архива в папку <b>mods</b> вручную.</p>
+      </details>
+    </section>
+    <div id="world-info" hidden>
+      <span id="world-label"></span>
+      <button id="show-install" hidden aria-controls="install" type="button">Скачать мод</button>
+    </div>
     <section id="setup" aria-label="Подключение">
-      <div class="fields">
+      <div class="fields" id="pair-fields">
         <label class="wide">Чат Ринтавы<select id="conversation" disabled><option value="">Загрузка чатов…</option></select></label>
         <label>Бот в Minecraft<select id="bots" disabled><option value="">Поиск ботов…</option></select></label>
         <label id="executor-setting" hidden>Персонаж в чате<select id="executor" disabled><option value="auto">Автоматически</option></select></label>
@@ -45,11 +78,15 @@
           <label class="check" id="reactions-setting" hidden><input id="reactions" type="checkbox"><span>Реакции на действия игрока<small>До одного запроса к ИИ за 20 секунд.</small></span></label>
           <label class="check" id="remember-setting"><input id="remember" type="checkbox" checked><span><span id="remember-title">Запомнить бота и чат</span><small>Бот вернётся при входе в одиночный мир.</small></span></label>
         </div>
+        <small class="build">Rinko · панель __RINKO_VERSION__</small>
       </details>
     </section>
     <section id="connection-detail" aria-label="Активное подключение" hidden></section>
+    <div id="actions">
     <div id="errors" role="alert" hidden></div>
+    <button class="secondary" id="skip" type="button" hidden>Пропустить спорное сообщение без повтора</button>
     <button id="toggle" type="button" disabled>Подключить</button>
+    </div>
     <section id="activity" aria-labelledby="activity-title" hidden>
       <h2 id="activity-title">Действия бота</h2>
       <ul id="operations"></ul>

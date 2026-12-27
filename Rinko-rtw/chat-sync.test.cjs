@@ -1,5 +1,5 @@
 // From Rinko-rtw, build the test bundle and run with Node 24.
-// npx.cmd --yes esbuild@0.25.12 chat-sync.ts --bundle --platform=node --format=cjs --define:RINTAWA_DEV=true --alias:@rintawa/bridge=../references/rtwKit-e4912ac/web/bridge/src/index.ts --alias:@rintawa/domain=../references/rtwKit-e4912ac/web/domain/src/index.ts --inject:./dev-inbox.ts --outfile=build/dev/chat-sync.cjs
+// npx.cmd --yes esbuild@0.25.12 chat-sync.ts --bundle --platform=node --format=cjs --define:RINTAWA_DEV=true --alias:@rintawa/bridge=../references/rtwKit-8def14d/web/bridge/src/index.ts --alias:@rintawa/domain=../references/rtwKit-8def14d/web/domain/src/index.ts --inject:./dev-inbox.ts --outfile=build/dev/chat-sync.cjs
 // node chat-sync.test.cjs
 const { createChatSync } = require('./build/dev/chat-sync.cjs');
 const assert = require('node:assert/strict');
@@ -58,7 +58,10 @@ async function test() {
     assert.deepEqual(sent.map(s=>s.role),['start','user','assistant','stop']);
     assert.equal(sent[0].botId,'Rin');
     assert.equal(sent[0].remember,true);
-    assert.equal(sent[2].botId,'Rin');
+    // Chat-only links still have a session, but no assigned speaker.
+    assert.equal(sent[2].botId,undefined);
+    assert.equal(sent[2].sessionId,sent[0].sessionId);
+    assert.equal(sent[0].sessionId.length,36);
     assert.equal(state.cursor,'entry1');
     const link = {conversation:'dialog',player:'Alex',botId:'Rin',port:8765,actorId:'rin-actor'};
     const tick = async () => { timer(); await new Promise(resolve=>setImmediate(resolve)); };
@@ -89,7 +92,9 @@ async function test() {
     assert.equal(events[1].event.type,'minecraft.petted');
     assert.equal(runs.length,1);
     assert.equal(runs[0].config.characterExpressions,true);
-    assert.deepEqual(sent.at(-2).cue,{emotion:'fear',intensity:.5,durationMs:3000,focus:'away'});
+    // A reconnect resumes the saved cursor, without replaying the last reply.
+    assert.equal(sent.at(-2).role,'start');
+    assert.equal(state.cursor,'entry1');
     assert.deepEqual(runs[0].config.context.map(c=>c.binding),['character-output','events']);
     assert.equal(runs[0].config.context[1].required,true);
     assert.equal(runs[0].request.trigger.kind,'continue');

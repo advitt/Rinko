@@ -13,14 +13,18 @@ if (!$ByakushikiJar) {
 $ByakushikiJar = (Resolve-Path -LiteralPath $ByakushikiJar).Path
 & "$root\Rinko\gradlew.bat" -p "$root\Rinko" build "-PbyakushikiJar=$ByakushikiJar"
 if ($LASTEXITCODE) { throw 'Fabric build failed' }
-& "$PSScriptRoot\build.ps1" -Dev
+$previousBase = $env:RINKO_BYAKUSHIKI
+try {
+    $env:RINKO_BYAKUSHIKI = $ByakushikiJar
+    & "$PSScriptRoot\build.ps1" -Dev
+} finally {
+    $env:RINKO_BYAKUSHIKI = $previousBase
+}
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 $jar = "rinko-$version.jar"
 $template = 'text-roleplay-minecraft-dev.rtw'
 Copy-Item "$root\Rinko\build\libs\$jar" $dist -Force
-Copy-Item "$build\$template","$build\minecraft.rtw" $dist -Force
-@($jar, $template, 'minecraft.rtw') | ForEach-Object {
-    $digest = (Get-FileHash (Join-Path $dist $_) -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$digest  $_"
-} | Set-Content -Encoding ascii (Join-Path $dist 'SHA256SUMS')
+Copy-Item "$build\$template" $dist -Force
+& "$PSScriptRoot/package-dev.ps1" -Destination $dist
+
 Write-Output "Release files: $dist"
