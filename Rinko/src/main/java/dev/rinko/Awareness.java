@@ -1,15 +1,15 @@
 package dev.rinko;
 
-import dev.tungstenbot.bot.BotManager;
-import dev.tungstenbot.bot.BotPlayerEntity;
+import dev.byakushiki.bot.BotManager;
+import dev.byakushiki.bot.BotPlayerEntity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
-import dev.tungstenbot.api.BotInteractions;
-import dev.tungstenbot.api.BotPerception;
+import dev.byakushiki.api.BotInteractions;
+import dev.byakushiki.api.BotPerception;
 
 import java.util.*;
 

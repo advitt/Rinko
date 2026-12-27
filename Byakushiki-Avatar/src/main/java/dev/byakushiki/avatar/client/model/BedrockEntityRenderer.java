@@ -3,7 +3,7 @@ package dev.byakushiki.avatar.client.model;
 import dev.byakushiki.avatar.client.HandAnchors;
 import dev.byakushiki.avatar.client.HugScreen;
 import dev.byakushiki.avatar.client.IdleMotion;
-import dev.tungstenbot.client.BotLook;
+import dev.byakushiki.client.BotLook;
 import dev.byakushiki.avatar.client.InteractionPose;
 import net.minecraft.util.Arm;
 import dev.byakushiki.avatar.client.HandLink;

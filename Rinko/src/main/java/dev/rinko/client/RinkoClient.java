@@ -27,10 +27,10 @@ public final class RinkoClient implements ClientModInitializer, AvatarIntegratio
         var owner=mc.player.getUuid();
         String name=bot.getGameProfile().getName();
         server.execute(()->{
-            var b=dev.tungstenbot.bot.BotManager.getBot(name);
+            var b=dev.byakushiki.bot.BotManager.getBot(name);
             var p=server.getPlayerManager().getPlayer(owner);
             if(p!=null && server.isHost(p.getGameProfile()) && b!=null && id.equals(b.getUuid())
-                    && actor.equals(AvatarSignals.actor(id)) && dev.tungstenbot.api.BotInteractions.inReach(p,b))
+                    && actor.equals(AvatarSignals.actor(id)) && dev.byakushiki.api.BotInteractions.inReach(p,b))
                 dev.rinko.Conversation.LOCAL.contact(id,zone,type,result,System.nanoTime());
         });
     }

@@ -3,7 +3,7 @@ package dev.rinko;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.tungstenbot.api.BotJob;
+import dev.byakushiki.api.BotJob;
 import net.fabricmc.api.ModInitializer;
 import org.junit.Test;
 
@@ -53,7 +53,7 @@ public class AddonTest {
             schema.add("required",gson.toJsonTree(fields.keySet()));
             if ("follow_player".equals(tool.get("name").getAsString())) {
                 assertEquals(Set.of("mode"),fields.keySet());
-                for (var mode : dev.tungstenbot.bot.CompanionMode.values())
+                for (var mode : dev.byakushiki.bot.CompanionMode.values())
                     assertTrue(fields.get("mode").toString().contains(mode.id()));
             }
             approval.add(tool);

@@ -2,12 +2,12 @@ package dev.rinko;
 
 import com.google.gson.JsonObject;
 import com.google.gson.Gson;
-import dev.tungstenbot.api.BotJob;
-import dev.tungstenbot.api.BotCompanion;
-import dev.tungstenbot.api.BotInteractions;
+import dev.byakushiki.api.BotJob;
+import dev.byakushiki.api.BotCompanion;
+import dev.byakushiki.api.BotInteractions;
 import net.minecraft.util.Arm;
-import dev.tungstenbot.bot.BotManager;
-import dev.tungstenbot.bot.CompanionMode;
+import dev.byakushiki.bot.BotManager;
+import dev.byakushiki.bot.CompanionMode;
 import net.minecraft.world.event.GameEvent;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;

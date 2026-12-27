@@ -1,11 +1,11 @@
 package dev.rinko;
 
 import com.google.gson.JsonObject;
-import dev.tungstenbot.api.BotJob;
-import dev.tungstenbot.bot.CompanionMode;
-import dev.tungstenbot.bot.BotManager;
-import dev.tungstenbot.bot.BotPlayerEntity;
-import dev.tungstenbot.api.BotInventory;
+import dev.byakushiki.api.BotJob;
+import dev.byakushiki.bot.CompanionMode;
+import dev.byakushiki.bot.BotManager;
+import dev.byakushiki.bot.BotPlayerEntity;
+import dev.byakushiki.api.BotInventory;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.math.BlockPos;

@@ -1,6 +1,6 @@
 package dev.byakushiki.avatar.client;
 
-import dev.tungstenbot.client.BotLook;
+import dev.byakushiki.client.BotLook;
 import org.junit.Test;
 import static org.junit.Assert.*;
 

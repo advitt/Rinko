@@ -1,6 +1,6 @@
 package dev.byakushiki.avatar.client;
 
-import dev.tungstenbot.api.BotCompanion;
+import dev.byakushiki.api.BotCompanion;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;

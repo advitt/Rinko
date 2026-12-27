@@ -32,6 +32,8 @@ def mod(path, key, version):
         info = json.loads(jar.read("fabric.mod.json"))
         if jar.testzip() or info["id"] != key or info["version"] != version:
             raise ValueError("Wrong mod or version: " + str(path))
+        if key == "rinko" and "byakushiki" not in info.get("depends", {}):
+            raise ValueError("Rinko must depend on byakushiki: " + str(path))
     return path.read_bytes()
 
 
@@ -94,13 +96,9 @@ def panel_app(releases):
 def release_files():
     conf = dict(re.findall(r"^(\w+)=(\S+)", (root / "Rinko/gradle.properties").read_text(), re.M))
     current = conf["mod_version"]
-    versions = [(current, Path(os.environ.get("RINKO_RELEASE_JAR") or root / "Rinko/build/libs" / ("rinko-" + current + ".jar")))]
-    for previous in ("0.2.83-hug.10", "0.2.83-hug.9", "0.2.83-hug.8", "0.2.83-hug.7"):
-        previous_jar = root / "dist" / previous / ("rinko-" + previous + ".jar")
-        if current != previous and previous_jar.is_file():
-            versions.append((previous, previous_jar))
-
-    return conf, versions
+    # Earlier releases require the retired Fabric ID and cannot use this base.
+    current_jar = Path(os.environ.get("RINKO_RELEASE_JAR") or root / "Rinko/build/libs" / ("rinko-" + current + ".jar"))
+    return conf, [(current, current_jar)]
 
 
 def build_catalog():
@@ -130,9 +128,9 @@ def build_windows():
     api = os.environ.get("RINKO_FABRIC_API") or next(cache.glob("*/" + api_name), None)
     if not api:
         raise FileNotFoundError("Build Rinko first or set RINKO_FABRIC_API to " + api_name)
-    base_name = "tungsten-bot-" + base_version + ".jar"
+    base_name = "byakushiki-" + base_version + ".jar"
     base = Path(os.environ.get("RINKO_BYAKUSHIKI") or root / "tungsten-bot/build/libs" / base_name)
-    common = {base_name: mod(base, "tungstenbot", base_version), api_name: mod(Path(api), "fabric-api", api_version)}
+    common = {base_name: mod(base, "byakushiki", base_version), api_name: mod(Path(api), "fabric-api", api_version)}
     releases = [(version, {**common, path.name: mod(path, "rinko", version)}) for version, path in versions]
     panel_app(releases)
     return setup_archive(*releases[0])

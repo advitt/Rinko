@@ -72,6 +72,13 @@ def check():
                     z.extract(file, root / "kit")
         with ZipFile(root/"kit/mods/wrong.jar","w") as wrong:
             wrong.writestr("fabric.mod.json",json.dumps(dict(id="other",version=version)))
+        for filename,meta in [
+            ("previous.jar",dict(id="tungstenbot",version="0.2.5")),
+            ("old-addon.jar",dict(id="rinko",version=version,depends={"tungstenbot":"*"})),
+            ("other.jar",dict(id="tungsten",version="1.0")),
+        ]:
+            with ZipFile(root/filename,"w") as fixture:
+                fixture.writestr("fabric.mod.json",json.dumps(meta))
         prism = root / "PrismLauncher"
         prism.mkdir()
         (prism / "prismlauncher.cfg").write_text("InstanceDir=custom")

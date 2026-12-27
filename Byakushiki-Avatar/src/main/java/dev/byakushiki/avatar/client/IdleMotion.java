@@ -18,7 +18,7 @@ public final class IdleMotion {
     private boolean visible;
 
     public String observe(net.minecraft.client.network.AbstractClientPlayerEntity entity,
-                        dev.tungstenbot.client.BotLook.Frame look,float delta) {
+                        dev.byakushiki.client.BotLook.Frame look,float delta) {
         var player=net.minecraft.client.MinecraftClient.getInstance().player;
         float proximity=0;
         boolean contact=false;

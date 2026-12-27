@@ -12,6 +12,9 @@ using System.Runtime.Serialization.Json;
     [DataMember] public string id { get; set; }
     [DataMember] public string version { get; set; }
 }
+[DataContract] sealed class RinkoMetadata {
+    [DataMember] public Dictionary<string,object> depends { get; set; }
+}
 static partial class Setup {
     public const string Minecraft = "1.21.1";
     public static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase;
@@ -28,6 +31,12 @@ static partial class Setup {
         var mod=ReadMod(path);
         if (mod==null || mod.id!="rinko" || mod.version!=version)
             throw new IOException("Проверьте версию Rinko в выбранном релизе.");
+        using (var jar=ZipFile.OpenRead(path))
+        using (var stream=jar.GetEntry("fabric.mod.json").Open()) {
+            var deps=Json<RinkoMetadata>(stream).depends;
+            if (deps==null || !deps.ContainsKey("byakushiki") || deps.ContainsKey("tungstenbot"))
+                throw new IOException("Выберите версию Rinko для новой базы Byakushiki.");
+        }
     }
     static Mod ReadMod(string path) {
         using (var jar = ZipFile.OpenRead(path)) {
@@ -71,8 +80,11 @@ static partial class Setup {
                 try { mod = ReadMod(path); }
                 catch (Exception) { throw new IOException("Не удалось прочитать мод " + Path.GetFileName(path) + ". Проверьте файл."); }
                 if (mod == null || mod.id == null) continue;
-                if (!existing.ContainsKey(mod.id)) existing.Add(mod.id,new List<string>());
-                existing[mod.id].Add(path);
+                // The old base may have any filename, including the new JAR name.
+                // Match both generations so duplicate bases also go through backup.
+                var id = mod.id == "tungstenbot" ? "byakushiki" : mod.id;
+                if (!existing.ContainsKey(id)) existing.Add(id,new List<string>());
+                existing[id].Add(path);
             }
         }
         foreach (var pair in files) {

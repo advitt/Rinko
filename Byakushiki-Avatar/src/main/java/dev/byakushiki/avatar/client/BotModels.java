@@ -1,7 +1,7 @@
 package dev.byakushiki.avatar.client;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
-import dev.tungstenbot.bot.BotManager;
+import dev.byakushiki.bot.BotManager;
 import dev.byakushiki.avatar.client.model.BedrockEntityRenderer;
 import net.fabricmc.fabric.api.client.command.v2.*;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -457,7 +457,7 @@ public final class BotModels {
         if (bot==null) return false;
         float delta=MinecraftClient.getInstance().getRenderTickCounter().getTickDelta(false);
         double seconds=(player.age+(double)delta)/20;
-        var look=dev.tungstenbot.client.BotLook.sample(player,delta);
+        var look=dev.byakushiki.client.BotLook.sample(player,delta);
         if (look==null) return false;
         var state=state(player,loaded.rig);
         var position=player.getLerpedPos(delta);

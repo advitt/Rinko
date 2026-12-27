@@ -1,6 +1,6 @@
 package dev.byakushiki.avatar.client;
 
-import dev.tungstenbot.client.BotLook;
+import dev.byakushiki.client.BotLook;
 import net.minecraft.client.model.Dilation;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.entity.model.BipedEntityModel;

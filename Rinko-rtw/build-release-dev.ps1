@@ -8,7 +8,7 @@ $build = Join-Path $PSScriptRoot 'build\dev'
 if (!$ByakushikiJar) {
     & "$root\tungsten-bot\gradlew.bat" -p "$root\tungsten-bot" build
     if ($LASTEXITCODE) { throw 'Byakushiki build failed' }
-    $ByakushikiJar = "$root\tungsten-bot\build\libs\tungsten-bot-$($properties.byakushiki_version).jar"
+    $ByakushikiJar = "$root\tungsten-bot\build\libs\byakushiki-$($properties.byakushiki_version).jar"
 }
 $ByakushikiJar = (Resolve-Path -LiteralPath $ByakushikiJar).Path
 & "$root\Rinko\gradlew.bat" -p "$root\Rinko" build "-PbyakushikiJar=$ByakushikiJar"

@@ -7,9 +7,9 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
-import dev.tungstenbot.bot.BotManager;
-import dev.tungstenbot.api.BotInteractions;
-import dev.tungstenbot.bot.BotPlayerEntity;
+import dev.byakushiki.bot.BotManager;
+import dev.byakushiki.api.BotInteractions;
+import dev.byakushiki.bot.BotPlayerEntity;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -58,7 +58,7 @@ public final class RintawaBridge implements ModInitializer {
         modVersion = FabricLoader.getInstance().getModContainer("rinko")
                 .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse(null);
         // Keep the development overlay opt-in in Rinko. /bot hud on restores it.
-        dev.tungstenbot.network.BotDebugSync.setHudEnabled(false);
+        dev.byakushiki.network.BotDebugSync.setHudEnabled(false);
         ServerLifecycleEvents.SERVER_STARTED.register(this::start);
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> stop());
         ServerTickEvents.END_SERVER_TICK.register(server -> {

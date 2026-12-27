@@ -1,8 +1,8 @@
 package dev.byakushiki.avatar.client;
 
-import dev.tungstenbot.api.BotCompanion;
-import dev.tungstenbot.bot.BotManager;
-import dev.tungstenbot.api.BotInteractions;
+import dev.byakushiki.api.BotCompanion;
+import dev.byakushiki.bot.BotManager;
+import dev.byakushiki.api.BotInteractions;
 import net.minecraft.text.Text;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.AbstractClientPlayerEntity;

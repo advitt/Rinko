@@ -104,7 +104,7 @@ export function setupDownloads(client: Client) {
     try {
       const entries = await listReleases(client);
       if (!working && !permissionPending) render(entries);
-      message.textContent = manual && !entries.length ? 'В GitHub пока нет готовых JAR.' : '';
+      message.textContent = manual && !entries.length ? 'В GitHub пока нет совместимых JAR.' : '';
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       if (code==='permission-required' && manual && !retry) {
@@ -245,7 +245,7 @@ export function setupDownloads(client: Client) {
         }
         if (status === 'idle') label.textContent = 'Скачивание отменено.';
         else if (status === 'ready')
-          label.textContent = 'Замените старый JAR Rinko в папке mods. Для Minecraft 1.21.1 нужны Byakushiki 0.2.5 и Fabric API.';
+          label.textContent = 'Замените Rinko в папке mods. Используйте byakushiki-0.2.5.jar и Fabric API для 1.21.1. Уберите старую базу tungstenbot.';
         else {
           prepared.delete(key);
           label.textContent = 'Сохранение отменено или файл недоступен. Можно скачать ещё раз.';

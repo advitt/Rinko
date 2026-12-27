@@ -97,6 +97,7 @@ class Tests {
         Setup.VerifyRinko(Path.Combine(source,jar),Catalog.Version);
         Reject(() => Setup.VerifyRinko(Path.Combine(source,jar),"0.0.0"), "reject release with mismatched version");
         Reject(() => Setup.VerifyRinko(Path.Combine(source,"wrong.jar"),Catalog.Version), "reject other mod with matching version");
+        Reject(() => Setup.VerifyRinko(Path.Combine(root,"old-addon.jar"),Catalog.Version), "reject old base dependency");
         var old = Path.Combine(mods,"custom-name.jar");
         Check(all.Count == 4 && one.Loader == "0.20.1" && one.Minecraft == "1.21.1", "Prism, Modrinth, custom directory");
         foreach (var other in all.Where(i => i.Problem != null))
@@ -187,6 +188,25 @@ class Tests {
         string backup = Setup.Install(one,source,files,upgrade);
         Check(Setup.Digest(Path.Combine(backup,"custom-name.jar"))==before && Setup.Digest(current)==files[jar], "upgrade and backup");
         Check(File.ReadAllText(Path.Combine(one.Game,"options.txt"))=="keep","settings preserved");
+        var baseJar=files.Keys.Single(f=>f.StartsWith("byakushiki-"));
+        var currentBase=Path.Combine(mods,baseJar);
+        var legacy=Path.Combine(mods,"renamed-base.jar");
+        var unrelated=Path.Combine(mods,"tungsten-bot-other.jar");
+        File.Copy(Path.Combine(root,"other.jar"),unrelated);
+        File.Move(currentBase,Path.Combine(root,"installed-base.jar"));
+        File.Copy(Path.Combine(root,"previous.jar"),legacy);
+        var migration=Setup.Preview(one,source,files);
+        Check(migration.Old.Single()==legacy && migration.Add.Single()==baseJar,"upgrade legacy base by Fabric ID");
+        var saved=Setup.Install(one,source,files,migration);
+        Check(!File.Exists(legacy) && Setup.Digest(currentBase)==files[baseJar] &&
+            Setup.Digest(Path.Combine(saved,Path.GetFileName(legacy)))==Setup.Digest(Path.Combine(root,"previous.jar")),
+            "old base backed up and new base installed");
+        File.Copy(Path.Combine(root,"previous.jar"),legacy);
+        var duplicates=Setup.Preview(one,source,files);
+        Check(duplicates.Add.Count==0 && duplicates.Old.Single()==legacy,"keep new base when both IDs exist");
+        Setup.Install(one,source,files,duplicates);
+        Check(!File.Exists(legacy) && File.Exists(currentBase) && File.Exists(unrelated) &&
+            Setup.Preview(one,source,files).Old.Count==0, "keep unrelated Tungsten, no duplicate bases");
         CheckLaunchers(root,source);
         File.AppendAllText(Path.Combine(source,jar),"corrupted");
         Reject(() => Setup.Preview(one,source,files), "damaged download");

@@ -6,7 +6,7 @@ import dev.byakushiki.avatar.client.BotModels;
 import dev.byakushiki.avatar.client.HandLink;
 import dev.byakushiki.avatar.client.InteractionPose;
 import dev.byakushiki.avatar.client.Petting;
-import dev.tungstenbot.bot.BotManager;
+import dev.byakushiki.bot.BotManager;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;

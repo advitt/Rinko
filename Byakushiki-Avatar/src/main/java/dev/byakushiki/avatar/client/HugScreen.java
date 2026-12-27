@@ -1,6 +1,6 @@
 package dev.byakushiki.avatar.client;
 
-import dev.tungstenbot.api.BotInteractions;
+import dev.byakushiki.api.BotInteractions;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Objects;
@@ -235,7 +235,7 @@ public final class HugScreen extends Screen {
         var m=ctx.matrixStack();
         if(pose==null || m==null || ctx.consumers()==null || client.player==null || bot.getWorld()!=client.world) return;
         var relative=body.subtract(ctx.camera().getPos());
-        var look=dev.tungstenbot.client.BotLook.sample(bot,delta);
+        var look=dev.byakushiki.client.BotLook.sample(bot,delta);
         float actual=look!=null?look.body():MathHelper.lerpAngleDegrees(delta,bot.prevBodyYaw,bot.bodyYaw);
         mesh.clear();
         rig.begin(m,pose,relative,axis,last-started<.31);

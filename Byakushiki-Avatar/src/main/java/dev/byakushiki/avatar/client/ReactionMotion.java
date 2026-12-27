@@ -1,6 +1,6 @@
 package dev.byakushiki.avatar.client;
 
-import dev.tungstenbot.client.BotLook;
+import dev.byakushiki.client.BotLook;
 import static dev.byakushiki.avatar.client.IdleClips.Rotation;
 
 /** Additive reactions in model degrees. No navigation or interaction side effects. */

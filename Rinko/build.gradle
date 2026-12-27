@@ -46,7 +46,7 @@ repositories {
     }
 }
 
-ext.byakushikiFile = file(findProperty('byakushikiJar') ?: "../tungsten-bot/build/libs/tungsten-bot-${project.byakushiki_version}.jar")
+ext.byakushikiFile = file(findProperty('byakushikiJar') ?: "../tungsten-bot/build/libs/byakushiki-${project.byakushiki_version}.jar")
 ext.owo_version = '0.12.15+1.21'
 
 dependencies {

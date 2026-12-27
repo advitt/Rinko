@@ -1,8 +1,8 @@
 package dev.rinko;
 
 import com.google.gson.Gson;
-import dev.tungstenbot.bot.BotManager;
-import dev.tungstenbot.bot.BotPlayerEntity;
+import dev.byakushiki.bot.BotManager;
+import dev.byakushiki.bot.BotPlayerEntity;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;

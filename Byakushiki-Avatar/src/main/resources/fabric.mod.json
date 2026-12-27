@@ -7,7 +7,7 @@
   "environment": "client",
   "mixins": ["avatar.client.mixins.json"],
   "depends": {
-    "tungstenbot": "^${byakushiki}",
+    "byakushiki": "^${byakushiki}",
     "minecraft": "1.21.1",
     "fabric-api": "*",
     "owo": ">=0.12.15"

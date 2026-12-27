@@ -56,6 +56,14 @@ fn offers(data: &[u8]) -> Result<Vec<Offer>> {
             _ => continue,
         };
         let tag = row.tag_name.strip_prefix('v').unwrap_or(&row.tag_name);
+        // hug.12 is the first release that depends on the new Byakushiki ID.
+        if tag
+            .strip_prefix("0.2.83-hug.")
+            .and_then(|n| n.parse::<u32>().ok())
+            .is_some_and(|n| n < 12)
+        {
+            continue;
+        }
         if tag.len() > 48
             || !tag.starts_with(|c: char| c.is_ascii_digit())
             || !tag
@@ -263,12 +271,13 @@ mod tests {
 
     #[test]
     fn both_branches_keep_order_and_collapse_duplicate_versions() {
-        let dev = release("dev", "v0.2.83-hug.11");
+        let dev = release("dev", "v0.2.83-hug.12");
         let main = release("main", "0.3.0");
-        let data = serde_json::to_vec(&[&dev, &main, &dev]).unwrap();
+        let legacy = release("dev", "v0.2.83-hug.11");
+        let data = serde_json::to_vec(&[&legacy, &dev, &main, &dev]).unwrap();
         let rows = offers(&data).unwrap();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].version, "0.2.83-hug.11");
+        assert_eq!(rows[0].version, "0.2.83-hug.12");
         assert_eq!(rows[0].channel, "dev");
         assert_eq!(rows[1].version, "0.3.0");
         assert_eq!(rows[1].channel, "main");
