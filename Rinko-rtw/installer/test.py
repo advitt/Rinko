@@ -61,6 +61,10 @@ def verify_exports(app, kit):
 
 
 def check():
+    import re
+    online = (here / "Online.cs").read_text(encoding="utf-8")
+    default = re.search(r'DefaultVersion="([^"]+)"', online)[1].removeprefix("0.2.83-")
+    assert "Установщик · " + default + "</span>" in (here.parent / "package/web/index.html").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(dir=build) as temp:
         root = Path(temp)
         props = (here.parent.parent / "Rinko/gradle.properties").read_text().splitlines()
@@ -97,7 +101,7 @@ def check():
             mod.writestr("fabric.mod.json",'{"id":"another_mod","version":"1.0","description":"a\nb"}')
         launchers(root / "test")
         tests = root / "InstallerTests.exe"
-        compile_cs(tests, [here / "Tests.cs", here / "Window.cs", here / "PanelHost.cs", here / "RemoteJar.cs",
+        compile_cs(tests, [here / "Tests.cs", here / "Window.cs", here / "PanelHost.cs", here / "RemoteJar.cs", here / "Online.cs",
                            source / "embedded" / "Catalog.cs"], gui=False)
         subprocess.run([tests,root,*sys.argv[1:]], check=True)
         verify_exports(root / "test", kit)

@@ -38,7 +38,7 @@ static partial class Setup {
                 throw new IOException("Выберите версию Rinko для новой базы Byakushiki.");
         }
     }
-    static Mod ReadMod(string path) {
+    internal static Mod ReadMod(string path) {
         using (var jar = ZipFile.OpenRead(path)) {
             var entry = jar.GetEntry("fabric.mod.json");
             if (entry == null) return null;

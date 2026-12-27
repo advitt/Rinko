@@ -18,13 +18,28 @@ function colors(): string {
   return 'R1|' + (root.style.colorScheme === 'dark' ? 'D' : 'L') + values.map(v => '|' + v.slice(1)).join('');
 }
 
-async function prepare(client: Client, file: Offer, progress: (n: number) => void) {
+type Download = Pick<Offer,'size' | 'digest'> & { read: (progress: (n:number) => void) => Promise<Uint8Array> };
+
+async function installerFile(): Promise<Download> {
+  const modulePath = './windows-installer.js';
+  const file = (await import(modulePath)).default as {size:number; digest:string; base64:string};
+  return {
+    size:file.size, digest:file.digest,
+    read:async () => {
+      const bytes = Uint8Array.from(atob(file.base64), c => c.charCodeAt(0));
+      if (bytes[0] !== 0x4d || bytes[1] !== 0x5a) throw Error('bad-payload');
+      return bytes;
+    },
+  };
+}
+
+async function prepare(client: Client, file: Download, progress: (n: number) => void) {
   const handle = await client.request('asset-store.begin-upload', {
     name: null, mediaType: 'application/octet-stream', expectedSize: String(file.size),
   });
   let finished = false;
   try {
-    const data = await readJar(client, file, progress);
+    const data = await file.read(progress);
     if (data.length !== file.size) throw Error('bad-payload');
     for (let i=0; i<data.length; i+=32768) {
       const bytes=data.subarray(i,i+32768);
@@ -44,7 +59,10 @@ async function prepare(client: Client, file: Offer, progress: (n: number) => voi
 export function setupDownloads(client: Client) {
   const panel = document.getElementById('install')!;
   const picker = document.getElementById('release') as HTMLSelectElement;
+  const setupVersion = document.getElementById('setup-version')!;
+  const releaseLabel = document.querySelector<HTMLLabelElement>('label[for="release"]')!;
   const open = document.getElementById('open-installer') as HTMLButtonElement;
+  const save = document.getElementById('save-installer') as HTMLButtonElement;
   const note = document.getElementById('open-note')!;
   const openLabel = open.querySelector('span')!;
   const openTitle = openLabel.textContent;
@@ -55,13 +73,15 @@ export function setupDownloads(client: Client) {
   const check = document.getElementById('check-releases') as HTMLButtonElement;
   const message = document.getElementById('release-note')!;
   let versions: Offer[] = [];
-  let checking = false, pendingAccess = 0;
+  let checking = false, pendingAccess = 0, unavailable = false;
   let permissionPending: { version: string; until: number } | undefined;
   let working = false, expanded = false, found = false;
   const prepared = new Map<string,AssetRef>();
   function render(entries: Offer[]) {
     const prior = picker.value;
     versions = entries;
+    setupVersion.hidden = !!entries.length;
+    releaseLabel.hidden = !entries.length;
     picker.replaceChildren();
     for (const offer of entries) {
       const version = offer.version.replace(/^0\.2\.83-/, '');
@@ -73,6 +93,7 @@ export function setupDownloads(client: Client) {
   async function refresh(manual: boolean, retry = false) {
     if (working || checking) return;
     checking = true;
+    unavailable = false;
     permissionPending = undefined;
     lock(false);
     check.setAttribute('aria-busy','true');
@@ -98,7 +119,7 @@ export function setupDownloads(client: Client) {
       }
     } finally {
       checking = false;
-      lock(false);
+      lock(working);
       check.removeAttribute('aria-busy');
     }
   }
@@ -116,9 +137,9 @@ export function setupDownloads(client: Client) {
     const release = versions[picker.selectedIndex];
     document.getElementById('jar-size')!.textContent = release
       ? 'JAR · ' + (release.size / 1048576).toFixed(1).replace('.', ',') + ' МБ' : '';
-    label.textContent = '';
+    if (!working && label.dataset.state !== 'saved') label.textContent = '';
   }
-  picker.onchange = sizes;
+  picker.onchange = () => { unavailable = false; label.dataset.state = ''; sizes(); lock(false); };
   void refresh(false);
 
   function show(detected: boolean, running: boolean) {
@@ -132,7 +153,8 @@ export function setupDownloads(client: Client) {
 
   function lock(value: boolean) {
     check.disabled = value || checking;
-    more.disabled = working = value;
+    save.disabled = more.disabled = working = value;
+    open.hidden = unavailable || !versions.length;
     open.disabled = picker.disabled = jar.disabled = value || checking || !versions.length;
   }
 
@@ -143,6 +165,7 @@ export function setupDownloads(client: Client) {
     lock(true);
     note.dataset.state = '';
     note.textContent = '';
+    label.textContent = '';
     openLabel.textContent = 'Открываю…';
     try {
       const palette = colors();
@@ -173,14 +196,16 @@ export function setupDownloads(client: Client) {
       } else if (result.error === 'installer-busy') {
         note.textContent = 'Закройте окно установки другой версии и повторите попытку.';
       } else if (result.error === 'installer-version') {
-        note.textContent = 'Обновите установщик или выберите «Только мод».';
+        unavailable = true;
+        note.textContent = 'Скачайте установщик для выбранной версии.';
       } else if (result.error === 'permission-required') {
-        note.textContent = 'Нет доступа к установщику. Можно скачать мод ниже.';
+        unavailable = true;
+        note.textContent = 'Скачайте установщик и запустите его в Windows.';
       } else throw Error('offline');
     } catch {
       permissionPending = undefined;
-      note.dataset.state = 'error';
-      note.textContent = 'Запустите Ринтаву через start-windows.cmd или выберите «Только мод».';
+      unavailable = true;
+      note.textContent = 'Скачайте установщик и запустите его в Windows.';
     } finally {
       openLabel.textContent = openTitle;
       lock(false);
@@ -195,25 +220,33 @@ export function setupDownloads(client: Client) {
   });
   open.onclick = () => void launch(true);
 
-  async function download() {
-    if (working || checking) return;
-    const file = versions[picker.selectedIndex];
-    if (!file) return;
+  async function download(installer: boolean) {
+    const offer = versions[picker.selectedIndex];
+    if (working || (!installer && (checking || !offer))) return;
+    const version = offer?.version;
+    const dark = document.documentElement.style.colorScheme === 'dark';
+    const name = installer
+      ? 'Rinko-Setup' + (version ? '-' + version : '') + (dark ? '_dark' : '') + '.exe'
+      : 'rinko-' + version + '.jar';
     permissionPending = undefined;
     note.textContent = '';
     note.dataset.state = '';
     lock(true);
     label.dataset.state = '';
-    label.textContent = 'Загрузка из GitHub…';
+    label.textContent = installer ? 'Подготовка установщика…' : 'Загрузка из GitHub…';
     meter.hidden = false;
     meter.value = 0;
+    let key = '';
     try {
-      const key = file.digest;
+      const file: Download = installer ? await installerFile() : {
+        size:offer.size, digest:offer.digest, read:progress => readJar(client, offer, progress),
+      };
+      key = file.digest;
       const reference = prepared.get(key) ?? await prepare(client, file, n => { meter.value = n; });
       prepared.set(key,reference);
       meter.hidden = true;
       label.textContent = 'Подтвердите сохранение файла в Ринтаве.';
-      await client.request('ui.asset-download', {reference, name: 'rinko-' + file.version + '.jar'});
+      await client.request('ui.asset-download', {reference, name});
       for (;;) {
         const {status} = await client.request('ui.asset-download-status') as {status: string};
         if (status === 'pending') {
@@ -221,9 +254,11 @@ export function setupDownloads(client: Client) {
           continue;
         }
         if (status === 'idle') label.textContent = 'Скачивание отменено.';
-        else if (status === 'ready')
-          label.textContent = 'Замените Rinko в папке mods. Используйте byakushiki-0.2.5.jar и Fabric API для 1.21.1. Уберите старую базу tungstenbot.';
-        else {
+        else if (status === 'ready') {
+          label.dataset.state = installer ? 'saved' : '';
+          label.textContent = installer ? 'Запустите ' + name + ' в Windows и выберите сборку.'
+            : 'Замените Rinko в папке mods. Используйте byakushiki-0.2.5.jar и Fabric API для 1.21.1. Уберите старую базу tungstenbot.';
+        } else {
           prepared.delete(key);
           label.textContent = 'Сохранение отменено или файл недоступен. Можно скачать ещё раз.';
         }
@@ -250,11 +285,13 @@ export function setupDownloads(client: Client) {
       if (reason === 'unreachable')
         label.textContent = 'GitHub недоступен. Проверьте подключение и повторите скачивание.';
       else if (reason === 'bad-payload' || reason === 'invalid-response')
-        label.textContent = 'Файл не прошёл проверку. Обновите список версий.';
+        label.textContent = installer ? 'Установщик не прошёл проверку. Обновите расширение Rinko.'
+          : 'Файл не прошёл проверку. Обновите список версий.';
       else if (reason === 'release-limit')
         label.textContent = 'Лимит GitHub. Повторите скачивание позже.';
-      else if (!prepared.has(file.digest))
-        label.textContent = 'Не удалось получить JAR. Обновите список версий и повторите скачивание.';
+      else if (!prepared.has(key))
+        label.textContent = installer ? 'Не удалось подготовить установщик. Обновите расширение Rinko.'
+          : 'Не удалось получить JAR. Обновите список версий и повторите скачивание.';
       else label.textContent = 'Не удалось сохранить файл. Проверьте разрешения панели и повторите скачивание.';
     } finally {
       meter.hidden = true;
@@ -262,6 +299,7 @@ export function setupDownloads(client: Client) {
       if (found && !panel.hidden) expanded = true;
     }
   }
-  jar.onclick = () => void download();
+  save.onclick = () => void download(true);
+  jar.onclick = () => void download(false);
   return show;
 }

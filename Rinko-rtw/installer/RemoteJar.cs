@@ -5,7 +5,7 @@ using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text.RegularExpressions;
 
-// Optional update for Rinko only. Never download an installer, DLL or dependency.
+// Download JARs only. The Windows kit supplies dependencies locally.
 sealed class RemoteJar {
     const string Api="https://api.github.com/repos/advitt/Rinko/releases";
     const int Max=12*1024*1024;
@@ -38,7 +38,7 @@ sealed class RemoteJar {
                 return Get(location,limit,true,false);
             }
             if (response.StatusCode!=HttpStatusCode.OK || response.ContentLength>limit)
-                throw new IOException("Не удалось скачать файл с GitHub");
+                throw new IOException("Не удалось скачать файл мода.");
             using (var input=response.GetResponseStream())
             using (var output=new MemoryStream()) {
                 var block=new byte[32768];
@@ -50,6 +50,10 @@ sealed class RemoteJar {
                 return output.ToArray();
             }
         }
+    }
+    internal static RemoteJar Pinned(string name,string url,string digest) {
+        ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+        return new RemoteJar {Name=name,Digest=digest,Bytes=Get(url,Max,true,url.StartsWith("https://github.com/",StringComparison.Ordinal))};
     }
     public static RemoteJar Load(string version) {
         // The standalone .NET Framework compiler otherwise defaults to legacy TLS.
@@ -69,7 +73,7 @@ sealed class RemoteJar {
                     var url="https://github.com/advitt/Rinko/releases/download/"+row.tag_name+"/"+name;
                     var bytes=Get(url,file.size,true,true);
                     if (file.size!=bytes.Length) throw new IOException("Размер JAR не совпадает");
-                    // PanelHost checks SHA-256 and fabric.mod.json before showing the window.
+                    // Both installers verify the digest and fabric.mod.json before use.
                     return new RemoteJar {Name=name,Digest=file.digest.Substring(7),Bytes=bytes};
                 }
             }

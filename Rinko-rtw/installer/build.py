@@ -92,6 +92,14 @@ def panel_app(releases):
                here / "Window.cs", catalog, *resources.values()])
 
 
+def online_app():
+    """Installer for the panel. No JARs or local Gradle checkout required."""
+    exe = build / "Rinko-Setup-Web.exe"
+    compile_cs(exe, ["/define:ONLINE", here / "Window.cs", here / "RemoteJar.cs", here / "Online.cs",
+                     "/resource:" + str(here.parent / "package/LICENSE") + ",LICENSE"])
+    return exe
+
+
 def release_files():
     conf = dict(re.findall(r"^(\w+)=(\S+)", (root / "Rinko/gradle.properties").read_text(), re.M))
     current = conf["mod_version"]

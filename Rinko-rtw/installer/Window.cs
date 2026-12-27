@@ -14,7 +14,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Interop;
 using Forms = System.Windows.Forms;
 
-sealed class Installer {
+sealed partial class Installer {
     internal readonly Window Shell;
     readonly Grid view;
     readonly ComboBox filter, choices, launcher;
@@ -86,6 +86,8 @@ sealed class Installer {
         var application=new Application();
 #if PANEL
         PanelHost.Run(application,args);
+#elif ONLINE
+        RunOnline(application);
 #else
         var installer=new Installer(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"mods"));
@@ -134,7 +136,11 @@ sealed class Installer {
             var icon=new RenderTargetBitmap(56,56,96,96,PixelFormats.Pbgra32);
             icon.Render(Get<Viewbox>("Logo"));
             Shell.Icon=icon;
+#if ONLINE
+            LoadOnline();
+#else
             Review();
+#endif
         };
         Btn("Theme").Click+=delegate { SetTheme(!dark); };
         Btn("Minimize").Click+=delegate { Shell.WindowState=WindowState.Minimized; };
@@ -144,14 +150,14 @@ sealed class Installer {
         Btn("Reload").Click+=delegate { Reload(); };
         Btn("Pick").Click+=delegate { Browse(); };
         Btn("Browse").Click+=delegate { Browse(); };
-        Btn("Cancel").Click+=delegate { Dismiss(); };
+        Btn("Cancel").Click+=delegate { CancelPrompt(); };
         Btn("Accept").Click+=delegate {
             var action=accept;
             Dismiss();
             if (action!=null) Run(action);
         };
         Shell.KeyDown+=(sender,e)=>{
-            if (e.Key==Key.Escape && Get<Grid>("Prompt").IsVisible) Dismiss();
+            if (e.Key==Key.Escape && Get<Grid>("Prompt").IsVisible) CancelPrompt();
         };
         filter.SelectionChanged+=delegate { if(!updating) ListChoices(); };
         choices.SelectionChanged+=delegate { if(!updating) Review(); };
@@ -254,6 +260,9 @@ sealed class Installer {
     }
     async void Review() {
         if (creating || !Shell.IsLoaded) return;
+#if ONLINE
+        if (preparing) return;
+#endif
         int request=++reviewId;
         var item=Selected;
         plan=null;
@@ -329,6 +338,12 @@ sealed class Installer {
         Show("Main",false);
         Show("Prompt",true);
         Btn(next==null?"Accept":"Cancel").Focus();
+    }
+    void CancelPrompt() {
+#if ONLINE
+        if (preparing) { Shell.Close(); return; }
+#endif
+        Dismiss();
     }
     void Dismiss() {
         accept=null;

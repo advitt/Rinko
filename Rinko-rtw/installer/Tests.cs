@@ -85,10 +85,39 @@ class Tests {
         Check(read(request.Replace("Host:","Origin: null\r\nHost:"))==null,"panel expects native request");
         Check(read(request.Substring(0,request.Length-1))==null,"incomplete panel request ignored");
     }
+    static void CheckOnline(string root,string source) {
+        bool night;
+        Check(Online.Selection("Rinko-Setup-0.2.83-hug.15_dark (2).exe",out night)=="0.2.83-hug.15" && night,"duplicate installer keeps selection and theme");
+        Check(Online.Selection("Rinko-Setup-0.3.0.exe",out night)=="0.3.0" && !night,"main version, light theme");
+        Check(Online.Selection("Rinko-Setup_dark.exe",out night)==Online.DefaultVersion && night,"installer without feed");
+        Check(Online.Selection("Rinko-Setup-1/foo.exe",out night)==Online.DefaultVersion && !night,"no path from name");
+        var files=new System.Collections.Generic.Dictionary<string,string>();
+        string path=Path.Combine(root,"staged");
+        var jars=new[]{"rinko-","byakushiki-","fabric-api-"}.Select(prefix=>{
+            string name=Catalog.Files.Keys.Single(f=>f.StartsWith(prefix));
+            return new RemoteJar {Name=name,Digest=Catalog.Files[name],Bytes=File.ReadAllBytes(Path.Combine(source,name))};
+        }).ToArray();
+        Online.Stage(path,Catalog.Version,jars,files);
+        Check(files.Count==3 && files.All(f=>Setup.Digest(Path.Combine(path,f.Key))==f.Value),"three verified JARs");
+        Online.Cleanup(path,files);
+        Check(!Directory.Exists(path) && files.Count==0,"clean temporary installer files");
+        var digest=jars[1].Digest;
+        jars[1].Digest=new string('0',64);
+        Reject(()=>Online.Stage(path,Catalog.Version,jars,files),"installer rejects changed dependency");
+        Online.Cleanup(path,files);
+        jars[1].Digest=digest;
+        jars[2].Digest=jars[1].Digest;
+        jars[2].Bytes=jars[1].Bytes;
+        Reject(()=>Online.Stage(path,Catalog.Version,jars,files),"installer rejects wrong dependency ID");
+        File.WriteAllText(Path.Combine(path,"keep.txt"),"unrelated");
+        Online.Cleanup(path,files);
+        Check(Directory.GetFiles(path).Length==1 && File.Exists(Path.Combine(path,"keep.txt")),"retry keeps unrelated files");
+    }
     static void Run(string[] args) {
         PanelRequests();
         var root = args[0];
         var source = Path.Combine(root,"kit","mods");
+        CheckOnline(root,source);
         var files = Catalog.Files;
         var all = Setup.Find(root);
         var one = all.Single(i => i.Name == "Prism  /  Ринко");

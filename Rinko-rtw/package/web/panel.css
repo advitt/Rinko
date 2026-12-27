@@ -50,12 +50,17 @@ button small { font-size:.82rem; font-weight:500; color:inherit; opacity:.9; whi
 .platform { padding:3px 10px; border-radius:var(--curve); background:var(--soft); color:var(--accent); font-weight:600; font-size:.8rem; }
 #install>.muted { margin:4px 0 15px; }
 #open-installer,#download-jar,#toggle,#skip { width:100%; flex-wrap:wrap; }
-#open-installer { margin-top:12px; min-height:46px; }
+.setup-actions { display:flex; gap:2px; margin-top:12px; }
+.setup-actions button { min-height:46px; }
+#open-installer { border-top-right-radius:6px; border-bottom-right-radius:6px; padding-inline:10px; }
+#save-installer { flex:1 0 auto; }
+#open-installer:not([hidden]) + #save-installer { width:48px; padding:0; border-top-left-radius:6px; border-bottom-left-radius:6px; }
+#open-installer:not([hidden]) + #save-installer span { display:none; }
 #open-note { color:var(--muted); text-align:center; margin:7px 0 13px; font-size:.85rem; overflow-wrap:anywhere; }
 #open-note[data-state=error] { color:var(--error); }
 #download-jar { margin-top:8px; }
 #download-progress { display:block; width:100%; height:6px; margin-top:12px; accent-color:var(--accent); }
-#download-notice:not(:empty) { margin-top:10px; color:var(--text); }
+#download-notice:not(:empty) { overflow-wrap:anywhere; margin-top:10px; color:var(--text); }
 #download-notice[data-state=error],#errors { color:var(--error); }
 .guide { margin-top:13px; }
 .guide ol { padding-left:1.4rem; margin:12px 0; }
@@ -73,6 +78,8 @@ select,input[type=number] { width:100%; height:42px; border-radius:var(--rtw-rad
 #check-releases { min-height:30px; color:var(--accent); background:transparent; padding:4px 8px; margin-right:-5px; font-size:.86rem; gap:5px; }
 #check-releases:hover:enabled { background:var(--soft); }
 #release-note { margin:6px 0; font-size:.86rem; }
+#release:empty { display:none; }
+#setup-version { font-size:.93rem; font-weight:600; }
 #release { background:var(--surface); font-size:.96rem; }
 select:hover:enabled,input:hover:enabled { border-color:var(--accent); }
 .hint { margin-top:12px; overflow-wrap:anywhere; }

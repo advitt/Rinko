@@ -20,7 +20,7 @@ function host() {
         const bytes=Uint8Array.from(mock.bytes, s=>s.charCodeAt(0));
         const sha=await crypto.subtle.digest('SHA-256',bytes);
         const digest=Array.from(new Uint8Array(sha),b=>b.toString(16).padStart(2,'0')).join('');
-        return {digest:'sha256:'+digest,size:String(bytes.length),mediaType:'application/octet-stream'};
+        return {digest:'sha256:'+(mock.badHash?'0'.repeat(64):digest),size:String(bytes.length),mediaType:'application/octet-stream'};
       }
       if (method === 'ui.asset-download') { mock.download=args.name; return; }
       if (method === 'ui.asset-download-status') return {status: mock.cancelDownload ? 'idle':'ready'};
@@ -115,8 +115,11 @@ async function test(page) {
   assert.match(js, /await connectPanel\(/);
   assert.doesNotMatch(js, /payload-|dataset\.versions/);
   const files={};
+  const exe=Buffer.from('MZmock-windows-installer');
+  const installer={size:exe.length, digest:'sha256:'+require('node:crypto').createHash('sha256').update(exe).digest('hex'),base64:exe.toString('base64')};
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.21')],
+    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.22')],
+    '/windows-installer.js':['text/javascript','export default '+JSON.stringify(installer)+';'],
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
       function testConnect(onTheme) {
@@ -304,20 +307,38 @@ async function test(page) {
   assert.ok(await page.isVisible('#install'));
   assert.equal(await page.locator('#release option').count(),0);
   assert.match(await label('release-note'),/разрешите доступ/);
-  for (const id of ['release', 'open-installer','download-jar']) assert.ok(await page.isDisabled('#'+id));
+  for (const id of ['release','download-jar']) assert.ok(await page.isDisabled('#'+id));
+  assert.ok(await page.isHidden('#open-installer'));
+  assert.ok(await page.isEnabled('#save-installer'));
+  assert.ok(await page.isHidden('#release'));
+  assert.match(await label('setup-version'),/hug\.12/);
+  await page.evaluate(()=>{ mock.badHash=true; });
+  await page.click('#save-installer');
+  await page.waitForFunction(()=>!document.querySelector('#save-installer').disabled);
+  assert.match(await label('download-notice'),/не прошёл проверку/);
+  assert.equal(await page.evaluate(()=>mock.download),undefined);
+  await page.evaluate(()=>{ mock.badHash=false; });
+  await page.click('#save-installer');
+  await page.waitForFunction(()=>!document.querySelector('#save-installer').disabled);
+  assert.equal(await page.evaluate(()=>mock.download),'Rinko-Setup.exe');
+  assert.equal(await page.evaluate(()=>mock.bytes),exe.toString());
+  assert.match(await label('download-notice'),/Запустите Rinko-Setup/);
+  assert.equal(await page.evaluate(()=>mock.canFetch),undefined);
   await page.click('#check-releases');
   await page.waitForFunction(()=>document.querySelector('#release').options.length===5);
   assert.equal(await value('release'),'0.2.83-hug.16');
   assert.deepEqual(await page.evaluate(()=>mock.origins),
     ['https://api.github.com','https://github.com','https://release-assets.githubusercontent.com']);
   assert.equal(await page.evaluate(()=>mock.installerRequests.length),0);
+  assert.ok(await page.isHidden('#setup-version'));
+  assert.ok(await page.isVisible('#release'));
   await page.click('#open-installer');
   await page.waitForFunction(()=>mock.installerRequests.length >= 3 && !document.querySelector('#open-installer').disabled);
   assert.equal(await page.isVisible('#open-note'),false);
   assert.equal(await label('open-note'),'');
   assert.match(await label('open-installer'),/Открыть установщик/);
   assert.equal(await page.locator('#download-kit,#kit-size').count(),0);
-  assert.deepEqual(await page.locator('#install > button').evaluateAll(rows=>rows.map(el=>el.id)),['open-installer','download-jar']);
+  assert.deepEqual(await page.locator('.setup-actions button, #download-jar').evaluateAll(rows=>rows.map(el=>el.id)),['open-installer','save-installer','download-jar']);
   const guide=await page.locator('.guide').textContent();
   assert.doesNotMatch(guide,/ZIP|скачай комплект/i);
   assert.match(guide,/Если вы запустили Ринтаву/);
@@ -334,7 +355,13 @@ async function test(page) {
   await page.selectOption('#release','0.2.83-hug.12');
   await page.evaluate(()=>{mock.installerOffline=true;mock.cancelDownload=true;});
   await page.click('#open-installer');
-  await page.waitForFunction(()=>document.querySelector('#open-note').textContent.includes('Только мод'));
+  await page.waitForFunction(()=>document.querySelector('#open-note').textContent.includes('Скачайте установщик'));
+  assert.ok(await page.isHidden('#open-installer'));
+  assert.ok(await page.isVisible('#save-installer span'));
+  await page.click('#save-installer');
+  await page.waitForFunction(()=>!document.querySelector('#save-installer').disabled);
+  assert.equal(await page.evaluate(()=>mock.download),'Rinko-Setup-0.2.83-hug.12.exe');
+  assert.match(await label('download-notice'),/отменено/);
   assert.equal(await page.evaluate(()=>mock.installerRequests.at(-1).open_installer.version),'0.2.83-hug.12');
   assert.ok(await page.isEnabled('#download-jar'));
   await page.click('#download-jar');
@@ -343,6 +370,9 @@ async function test(page) {
   assert.match(await label('download-notice'),/отменено/);
   await page.selectOption('#release','0.2.83-hug.15');
   await page.evaluate(()=>{mock.installerOffline=false;mock.cancelDownload=false;window.setTheme('dark');});
+  await page.click('#save-installer');
+  await page.waitForFunction(()=>!document.querySelector('#save-installer').disabled);
+  assert.equal(await page.evaluate(()=>mock.download),'Rinko-Setup-0.2.83-hug.15_dark.exe');
   await page.click('#open-installer');
   await page.waitForFunction(()=>!document.querySelector('#open-installer').disabled);
   assert.match(await page.evaluate(()=>mock.installerRequests.at(-1).open_installer.colors),/^R1\|D\|151222\|211b35/);
@@ -386,6 +416,7 @@ async function test(page) {
   assert.equal(await page.locator('#release option').count(),0);
   assert.equal(await label('jar-size'),'');
   for (const id of ['release','open-installer','download-jar']) assert.ok(await page.isDisabled('#'+id));
+  assert.ok(await page.isEnabled('#save-installer'));
   await page.evaluate(()=>{mock.disconnected=false; mock.empty=true;});
   await page.click('#check-releases');
   await page.waitForFunction(()=>document.querySelector('#release-note').textContent.includes('пока нет'));
