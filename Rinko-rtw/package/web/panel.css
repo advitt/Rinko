@@ -49,12 +49,11 @@ button small { font-size:.82rem; font-weight:500; color:inherit; opacity:.9; whi
 .install-head { justify-content:space-between; flex-wrap:wrap; gap:6px; }
 .platform { padding:3px 10px; border-radius:var(--curve); background:var(--soft); color:var(--accent); font-weight:600; font-size:.8rem; }
 #install>.muted { margin:4px 0 15px; }
-#open-installer,#download-kit,#download-jar,#toggle,#skip { width:100%; flex-wrap:wrap; }
+#open-installer,#download-jar,#toggle,#skip { width:100%; flex-wrap:wrap; }
 #open-installer { margin-top:12px; min-height:46px; }
 #open-note { color:var(--muted); text-align:center; margin:7px 0 13px; font-size:.85rem; overflow-wrap:anywhere; }
 #open-note[data-state=error] { color:var(--error); }
-#download-kit { margin-top:8px; }
-#download-jar { margin-top:7px; }
+#download-jar { margin-top:8px; }
 #download-progress { display:block; width:100%; height:6px; margin-top:12px; accent-color:var(--accent); }
 #download-notice:not(:empty) { margin-top:10px; color:var(--text); }
 #download-notice[data-state=error],#errors { color:var(--error); }
@@ -103,7 +102,7 @@ details .fields { margin-top:12px; }
 @media(max-width:355px) {
   .block { width:38px; }
   header { gap:9px; }
-  #download-kit,#download-jar { padding-inline:8px; gap:5px; font-size:.92rem; }
+  #download-jar { padding-inline:8px; gap:5px; font-size:.92rem; }
   button small { font-size:.76rem; }
 }
 @media(max-width:285px) { .block,button small { display:none; } }

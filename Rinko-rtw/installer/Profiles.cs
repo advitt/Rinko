@@ -23,13 +23,13 @@ static partial class Setup {
         var home = Home(app);
         string downloads = Path.Combine(home,"Downloads");
         string games = Path.Combine(home,"Rinko");
-        string import = "После создания открой в лаунчере импорт сборки из файла и выбери ";
-        string folder = "Создам отдельную папку с модами. В лаунчере укажи её как каталог игры и выбери Fabric 1.21.1.";
-        string mmc = "Закрой лаунчер. Сборка появится в списке при следующем запуске. Для переносной версии укажи её папку instances.";
+        string import = "После создания откройте в лаунчере импорт сборки из файла и выберите ";
+        string folder = "Моды будут в отдельной папке. В лаунчере укажите её как каталог игры и выберите Fabric 1.21.1.";
+        string mmc = "Закройте лаунчер. Сборка появится в списке при следующем запуске. Для переносной версии укажите её папку instances.";
         var targets = new[] {
             new Target { Name="Prism", Site="https://prismlauncher.org/download/windows/" },
             new Target { Name="Minecraft Launcher", Root=Path.Combine(app,".minecraft"), Site="https://www.minecraft.net/download",
-                Help="Полностью закрой лаунчер. Добавлю установку с отдельной папкой игры и сохраню копию списка профилей." },
+                Help="Полностью закройте лаунчер. Установщик создаст профиль с отдельной папкой игры и сохранит копию списка профилей." },
             new Target { Name="Modrinth", Extension=".mrpack", Site="https://modrinth.com/app", Help=import+"полученный .mrpack." },
             new Target { Name="CurseForge", Extension=".zip", Site="https://www.curseforge.com/download/app", Help=import+"полученный ZIP." },
             new Target { Name="Legacy Launcher" },
@@ -60,13 +60,13 @@ static partial class Setup {
         root=Local(root);
         if (name.Length>64 || name.Trim()!=name || Regex.IsMatch(name,@"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",RegexOptions.IgnoreCase) ||
             (target.IsMmc && (name.StartsWith("@") || name.IndexOfAny(new[]{',',';','='})>=0)))
-            throw new IOException("Укажи простое имя сборки длиной до 64 символов.");
+            throw new IOException("Укажите простое имя сборки длиной до 64 символов.");
         if (target.IsOfficial) root=Path.Combine(root,"instances");
         string path=Child(root,name)+target.Extension;
         if (Directory.Exists(path) || File.Exists(path))
-            throw new IOException("Такое имя уже занято. Выбери другое.");
+            throw new IOException("Такое имя уже занято. Выберите другое.");
         for (var dir=new DirectoryInfo(root);dir!=null;dir=dir.Parent)
-            if (dir.Exists && IsLink(dir.FullName)) throw new IOException("Выбери путь без перенаправления.");
+            if (dir.Exists && IsLink(dir.FullName)) throw new IOException("Выберите путь без перенаправления.");
         return path;
     }
 
@@ -108,7 +108,7 @@ static partial class Setup {
     // Only insert a new member into the profiles object, then verify and replace atomically.
     static Action PrepareOfficial(string root,string game,string name) {
         string file=ProfileFiles(root).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-        if (file==null) throw new IOException("Открой Minecraft Launcher один раз и закрой его. Укажи его папку .minecraft.");
+        if (file==null) throw new IOException("Откройте Minecraft Launcher один раз и закройте его. Укажите его папку .minecraft.");
         if (IsLink(file)) throw new IOException("Файл профилей перенаправлен.");
         string before=File.ReadAllText(file,Utf8);
         LaunchFile original;
@@ -117,7 +117,7 @@ static partial class Setup {
         var profiles=original.profiles;
         if (profiles==null || matches.Count!=1) throw new IOException("Не удалось определить формат профилей Minecraft Launcher.");
         if (profiles.Values.Any(p=>IgnoreCase.Equals(p.name,name) || IgnoreCase.Equals(p.gameDir,game)))
-            throw new IOException("С таким именем или каталогом уже есть установка. Укажи другое имя.");
+            throw new IOException("С таким именем или каталогом уже есть установка. Укажите другое имя.");
         string id=Guid.NewGuid().ToString("N");
         string versions=Path.Combine(root,"versions");
         string folder=Path.Combine(versions,LoaderId);
@@ -135,7 +135,7 @@ static partial class Setup {
         if (exists) {
             var installed=Read<Profile>(versionFile);
             if (installed.id!=LoaderId || installed.inheritsFrom!=Minecraft || Fabric(installed)!=LoaderVersion)
-                throw new IOException("Конфликт версии Fabric. Проверь "+versionFile);
+                throw new IOException("Конфликт версии Fabric. Проверьте "+versionFile);
         }
         var entry=new LaunchProfile { type="custom", name=name, gameDir=game, lastVersionId=LoaderId };
         string after=before.Insert(matches[0].Index+matches[0].Length,Encode(id)+":"+Encode(entry)+(profiles.Count>0?",":""));
@@ -156,7 +156,7 @@ static partial class Setup {
                         using (var writer=new StreamWriter(stream,Utf8)) writer.Write(loader);
                     }
                 }
-                if (File.ReadAllText(file,Utf8)!=before) throw new IOException("Список профилей изменился. Закрой лаунчер и повтори.");
+                if (File.ReadAllText(file,Utf8)!=before) throw new IOException("Список профилей изменился. Закройте лаунчер и повторите попытку.");
                 File.Replace(temp,file,backup);
             } catch {
                 if (added && File.Exists(versionFile) && File.ReadAllText(versionFile,Utf8)==loader) File.Delete(versionFile);
@@ -169,9 +169,9 @@ static partial class Setup {
         root=Local(root);
         string path=Destination(target,root,name);
         foreach (var jar in Catalog.Files)
-            if (Digest(Path.Combine(source,jar.Key))!=jar.Value) throw new IOException("Повреждён комплект. Проверь "+jar.Key);
+            if (Digest(Path.Combine(source,jar.Key))!=jar.Value) throw new IOException("Повреждён комплект. Проверьте "+jar.Key);
         if (target.IsMmc && !Directory.Exists(root) && !Directory.Exists(Path.GetDirectoryName(root)))
-            throw new IOException("Укажи каталог instances установленного лаунчера.");
+            throw new IOException("Укажите каталог instances установленного лаунчера.");
         Action register=target.IsOfficial ? PrepareOfficial(root,path,name) : null;
         string parent=Path.GetDirectoryName(path);
         Directory.CreateDirectory(parent);

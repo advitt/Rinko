@@ -178,7 +178,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
       render();
       if (results.some(r=>r.status==='rejected') || [...operations.values()].some(o=>['running','unknown'].includes(o.value.state))) {
         current.timer=setTimeout(()=>void poll(current),2500);
-        throw new Error('Мост не подтвердил остановку. Проверь задания и повтори отключение.');
+        throw new Error('Мост не подтвердил остановку. Проверьте задания и повторите отключение.');
       }
       session=null;
       render();

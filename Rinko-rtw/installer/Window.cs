@@ -220,7 +220,7 @@ sealed class Installer {
         Review();
     }
     void Browse() {
-        using (var dialog=new Forms.FolderBrowserDialog { Description=creating?directory.Text:"Укажи папку сборки, игры или mods",ShowNewFolderButton=creating }) {
+        using (var dialog=new Forms.FolderBrowserDialog { Description=creating?directory.Text:"Укажите папку сборки, игры или mods",ShowNewFolderButton=creating }) {
             if (creating && Directory.Exists(location.Text)) dialog.SelectedPath=location.Text;
             if (dialog.ShowDialog(new Owner {Handle=new WindowInteropHelper(Shell).Handle})!=Forms.DialogResult.OK) return;
             if (creating) { location.Text=dialog.SelectedPath; location.CaretIndex=location.Text.Length; return; }
@@ -265,13 +265,13 @@ sealed class Installer {
         folder.ToolTip=folder.Text;
         confirm.IsChecked=false;
         Show("Confirm",item!=null && item.Unverified);
-        hint.Text="Закрой игру перед установкой. Старые версии сохранятся в папке rinko-backups.";
+        hint.Text="Закройте игру перед установкой. Старые версии сохранятся в папке rinko-backups.";
         install.Content="Установить";
         var title=Label("SummaryTitle");
         title.Text="Что изменится";
-        string notice="Укажи папку игры или выбери «Новая сборка».";
+        string notice="Укажите папку игры или выберите «Новая сборка».";
         if (item!=null) {
-            if (item.Note!=null) hint.Text="Закрой игру. "+item.Note;
+            if (item.Note!=null) hint.Text="Закройте игру. "+item.Note;
             try {
                 title.Text="Проверяю моды…";
                 install.IsEnabled=false;
@@ -288,12 +288,12 @@ sealed class Installer {
                 if (plan.Add.Count+plan.Old.Count==0) {
                     title.Text="Все моды на месте";
                     install.Content="Уже установлено";
-                    hint.Text="Запусти сборку и войди в мир. Оставь Rinko открытым в Ринтаве.";
+                    hint.Text="Запустите сборку и войдите в мир. Оставьте панель Rinko открытой.";
                 } else if (plan.Old.Count>0) install.Content="Обновить";
             } catch (Exception error) {
                 if (request!=reviewId || creating || item!=Selected) return;
                 plan=null;
-                title.Text="Проверь сборку";
+                title.Text="Проверьте сборку";
                 notice=error.Message;
             }
         }
@@ -353,7 +353,7 @@ sealed class Installer {
                 (string)install.Content,()=>{
                     string backup=Setup.Install(item,source,Catalog.Files,expected);
                     Review();
-                    Prompt("Rinko установлен","Оставь панель Rinko в Ринтаве открытой. Запусти сборку и войди в мир Minecraft."+
+                    Prompt("Rinko установлен","Оставьте панель Rinko в Ринтаве открытой. Запустите сборку и войдите в мир Minecraft."+
                         (backup==null?"":"\n\nРезервная копия\n"+backup),"Готово");
                 });
             return;
@@ -363,8 +363,8 @@ sealed class Installer {
         string path=Setup.Destination(t,root,name);
         Prompt(t.Action+"?",t.Name+"\n"+path+"\n\n"+t.Help+"\n\n"+hint.Text,t.Action,()=>{
             Setup.Create(t,root,name,source);
-            string next=t.IsPack?"Импортируй файл через "+t.Name+".":t.IsMmc || t.IsOfficial?
-                "Открой лаунчер и выбери «"+name+"».":"Укажи эту папку как каталог игры и выбери Fabric 1.21.1 в лаунчере.";
+            string next=t.IsPack?"Импортируйте файл через "+t.Name+".":t.IsMmc || t.IsOfficial?
+                "Откройте лаунчер и выберите «"+name+"».":"Укажите эту папку как каталог игры и выберите Fabric 1.21.1 в лаунчере.";
             Reload();
             output.Text=(t.IsPack?"Файл импорта готов. ":"Сборка создана. ")+path;
             output.SetResourceReference(TextBlock.ForegroundProperty,"Positive");

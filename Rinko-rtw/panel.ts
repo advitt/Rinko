@@ -34,11 +34,11 @@ const hint = element('hint');
 const errors = new Map<string, string>();
 
 const friendly: Record<string, string> = {
-  'unreachable': 'Открой мир Minecraft с модом Rinko и нажми «Обновить». Проверь порт в дополнительных настройках.',
+  'unreachable': 'Откройте мир Minecraft с модом Rinko и нажмите «Обновить». Проверьте порт в дополнительных настройках.',
   'unexpected-http-status': 'Порт занят другой программой или установлена устаревшая версия Rinko.',
-  'unsupported-version': 'Версия Rinko не поддерживается. Обнови мод в Minecraft.',
-  'invalid-response': 'Не удалось прочитать ответ Rinko. Проверь версию мода.',
-  'busy': 'Мост занят. Повтори попытку через несколько секунд.',
+  'unsupported-version': 'Версия Rinko не поддерживается. Обновите мод в Minecraft.',
+  'invalid-response': 'Не удалось прочитать ответ Rinko. Проверьте версию мода.',
+  'busy': 'Мост занят. Повторите попытку через несколько секунд.',
 };
 
 function report(source: string, error: string) {
@@ -184,7 +184,7 @@ async function startPanel() {
     element('world-label').textContent = game
       ? 'Мир найден' + (game.modVersion ? ' · Ринко ' + game.modVersion : '')
       : permission ? ''
-      : 'Жду запуска мира на порту ' + port.value + '. Оставь панель открытой, и Rinko найдёт игру автоматически.';
+      : 'Жду запуска мира на порту ' + port.value + '. Оставьте панель открытой, и Rinko найдёт игру автоматически.';
     showInstall?.(!!game, running);
     element('pair-fields').hidden = !game;
     for (const id of ['motion-setting','reactions-setting']) element(id).hidden = !RINTAWA_DEV || !game;
@@ -192,14 +192,14 @@ async function startPanel() {
     if (busy || running) return;
     let message = '';
     if (permission || !game) message = '';
-    else if (!game.players.length) message = 'Войди в мир Minecraft. Игрок появится в списке автоматически.';
-    else if (!game.bots.length) message = 'Создай бота командой /bot spawn Rinko. Он появится здесь автоматически.';
-    else if (!rows.length) message = 'Создай диалог в Chat и нажми «Обновить».';
-    else if (!conversations.value) message = 'Выбери чат Ринтавы для подключения.';
-    else if (!bot) message = 'Выбери бота в Minecraft.';
-    else if (!player.value) message = 'Выбери своего игрока.';
+    else if (!game.players.length) message = 'Войдите в мир Minecraft. Игрок появится в списке автоматически.';
+    else if (!game.bots.length) message = 'Создайте бота командой /bot spawn Rinko. Он появится здесь автоматически.';
+    else if (!rows.length) message = 'Создайте диалог в Chat и нажмите «Обновить».';
+    else if (!conversations.value) message = 'Выберите чат Ринтавы для подключения.';
+    else if (!bot) message = 'Выберите бота в Minecraft.';
+    else if (!player.value) message = 'Выберите своего игрока.';
     else if (actorLoading) message = 'Загрузка участников…';
-    else if (RINTAWA_DEV && !chatOnly && !selectedActor()) message = 'Выбери персонажа или режим «Только переписка».';
+    else if (RINTAWA_DEV && !chatOnly && !selectedActor()) message = 'Выберите персонажа или режим «Только переписка».';
     else if (replacement && remember.checked && savedBot) {
       const old=rows.find(row=>row.id===savedBot?.boundConversation)?.conversation.title || savedBot.boundConversation;
       message='Привязка '+savedBot.name+' / '+old+' будет заменена на '+bot.name+' / '+rows.find(row=>row.id===conversations.value)?.conversation.title+'.';
@@ -217,7 +217,7 @@ async function startPanel() {
     const conversation = conversations.value;
     report('actors', '');
     actorLoading = RINTAWA_DEV && !!conversation;
-    executor.replaceChildren(new Option(actorLoading ? 'Загрузка…' : 'Выбери чат', 'auto'));
+    executor.replaceChildren(new Option(actorLoading ? 'Загрузка…' : 'Выберите чат', 'auto'));
     render();
     if (!actorLoading) return;
     try {
@@ -229,15 +229,15 @@ async function startPanel() {
         previous: sync.matchingActor(link), recent: speakers});
       const names = actors.map(a => a.name);
       const label = (a: Actor) => a.actorId === narratorId ? a.name + ' · рассказчик' : describe(a.name, a.actorId, names);
-      executor.replaceChildren(new Option(autoActor ? label(autoActor) + ' · авто' : 'Выбери персонажа', 'auto'),
+      executor.replaceChildren(new Option(autoActor ? label(autoActor) + ' · авто' : 'Выберите персонажа', 'auto'),
         ...actors.map(a => new Option(label(a), a.actorId)), new Option('Только переписка', ''));
       executor.value = prior === '' || actors.some(a => a.actorId === prior) ? prior : 'auto';
-      if (!actors.length && prior !== '') report('actors', 'В сцене нет персонажей. Добавь участника или выбери «Только переписка».');
+      if (!actors.length && prior !== '') report('actors', 'В сцене нет персонажей. Добавьте участника или выберите «Только переписка».');
     } catch {
       if (ticket !== actorRequest) return;
       executor.replaceChildren(new Option('Нет данных о сцене', 'auto'), new Option('Только переписка', ''));
       if (prior === '') executor.value = '';
-      else report('actors', 'Не удалось загрузить участников. Проверь роли в Ринтаве или выбери «Только переписка».');
+      else report('actors', 'Не удалось загрузить участников. Проверьте роли в Ринтаве или выберите «Только переписка».');
     } finally {
       if (ticket === actorRequest) { actorLoading = false; render(); }
     }
@@ -258,9 +258,9 @@ async function startPanel() {
     const titles = rows.map(r => r.conversation.title || 'Без названия');
     options(conversations, rows.map(({id, conversation: c}) => ({
       id, label: describe(c.title || 'Без названия', id, titles) + (id === active ? ' · открыт' : ''),
-    })), chat, rows.length ? 'Выбери чат' : 'Нет чатов');
+    })), chat, rows.length ? 'Выберите чат' : 'Нет чатов');
     options(bots, available.map(b => ({id: b.id, label: b.name})), bot?.id ?? '',
-      permission ? 'Нужен доступ к игре' : !game ? 'Нет связи' : available.length ? 'Выбери бота' : 'Нет ботов');
+      permission ? 'Нужен доступ к игре' : !game ? 'Нет связи' : available.length ? 'Выберите бота' : 'Нет ботов');
     // A Minecraft save has one companion. Never carry consent to replace it to another pair.
     const saved = savedBot = game?.savedBot ?? available.find(b => b.boundConversation);
     const same = !!saved && saved.id === bots.value && saved.boundConversation === conversations.value;
@@ -270,7 +270,7 @@ async function startPanel() {
     element('remember-setting').hidden = same;
     element('remember-title').textContent = conflict ? 'Заменить привязку в этом мире' : 'Запомнить бота и чат';
     const names = game?.players ?? [];
-    options(player, names.map(id => ({id, label: id})), manualPlayer || (names.length === 1 ? names[0] : ''), 'Выбери игрока');
+    options(player, names.map(id => ({id, label: id})), manualPlayer || (names.length === 1 ? names[0] : ''), 'Выберите игрока');
     element('player-setting').hidden = names.length < 2;
   }
 
@@ -291,7 +291,7 @@ async function startPanel() {
     try {
       const [list, focused, reply] = await Promise.all([
         listChats().catch(() => {
-          report('chats', 'Не удалось прочитать список чатов. Проверь, что Chat включён в этом мире.');
+          report('chats', 'Не удалось прочитать список чатов. Проверьте, что Chat включён в этом мире.');
           return [] as Row[];
         }),
         minecraftRequest<{chat?: {conversation: string; title: string}}>(client, {port: target, active_chat: true})
@@ -334,7 +334,7 @@ async function startPanel() {
       const conversation = conversations.value;
       const actorId = RINTAWA_DEV ? selectedActor() : undefined;
       if (changed || (before.actor && before.actor !== actorId)) {
-        report('connection', 'Список изменился. Проверь новый выбор и нажми «Подключить» ещё раз.');
+        report('connection', 'Список изменился. Проверьте новый выбор и нажмите «Подключить» ещё раз.');
         return;
       }
       if (!bot || !conversation || !player.value || (RINTAWA_DEV && executor.value !== '' && !actorId)) return;

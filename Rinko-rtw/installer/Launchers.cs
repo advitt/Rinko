@@ -50,7 +50,7 @@ sealed class Instance {
     public bool Unverified { get { return Problem == null && (Loader == null || Minecraft == null); } }
     public override string ToString() {
         return Name + (Minecraft == null ? "" : "   ·   " + Minecraft) +
-            (Loader == null ? "" : "   ·   Fabric") + (Problem != null ? "   (не подходит)" : Unverified ? "   (проверь версию)" : "");
+            (Loader == null ? "" : "   ·   Fabric") + (Problem != null ? "   (не подходит)" : Unverified ? "   (проверьте версию)" : "");
     }
 }
 
@@ -63,7 +63,7 @@ static partial class Setup {
     }
     static string Local(string path) {
         if (String.IsNullOrWhiteSpace(path) || !Regex.IsMatch(path, @"^[A-Za-z]:[\\/]"))
-            throw new IOException("Выбери локальную папку.");
+            throw new IOException("Выберите локальную папку.");
         return new DirectoryInfo(path).FullName;
     }
     static string Child(string root, string name) {
@@ -91,14 +91,14 @@ static partial class Setup {
     }
     static Instance Validate(Instance item, bool known) {
         if (!Directory.Exists(Local(item.Game)) || IsLink(item.Game))
-            throw new IOException("Выбери существующую папку без перенаправления.");
+            throw new IOException("Выберите существующую папку без перенаправления.");
         if (item.Minecraft == "") item.Minecraft = null;
         if (item.Loader == "") item.Loader = null;
-        if (known && item.Loader == null) item.Problem = "В этой сборке не найден Fabric Loader. Выбери Fabric или создай новую сборку.";
+        if (known && item.Loader == null) item.Problem = "В этой сборке не найден Fabric Loader. Выберите Fabric или создайте новую сборку.";
         if (item.Loader != null) {
             Version version;
             if (!Version.TryParse(item.Loader.Split('+','-')[0],out version)) item.Loader = null;
-            else if (version < new Version(0,16,7)) item.Problem = "Обнови Fabric Loader до 0.16.7 или новее.";
+            else if (version < new Version(0,16,7)) item.Problem = "Обновите Fabric Loader до 0.16.7 или новее.";
         }
         if (item.Minecraft != null && item.Minecraft != Minecraft)
             item.Problem = "У сборки Minecraft " + item.Minecraft + ". Нужна версия " + Minecraft + ".";
@@ -114,10 +114,10 @@ static partial class Setup {
         bool modsSelected = IgnoreCase.Equals(dir.Name,"mods") && dir.Exists;
         if (modsSelected) dir = dir.Parent;
         if (dir == null || !dir.Exists || dir.Parent == null || IsLink(dir.FullName))
-            throw new IOException("Выбери обычную папку игры или сборки.");
+            throw new IOException("Выберите обычную папку игры или сборки.");
         if (File.Exists(Path.Combine(dir.FullName,"mmc-pack.json"))) {
             string child = new[]{"minecraft",".minecraft"}.Select(s=> Path.Combine(dir.FullName,s)).FirstOrDefault(Directory.Exists);
-            if (child == null) throw new IOException("Сначала запусти сборку один раз.");
+            if (child == null) throw new IOException("Сначала запустите сборку один раз.");
             dir = new DirectoryInfo(child);
         }
         var item = new Instance { Game = dir.FullName, Name = dir.Name };
@@ -151,7 +151,7 @@ static partial class Setup {
             if (!modsSelected && !File.Exists(Path.Combine(dir.FullName,"options.txt")) && !Directory.Exists(Path.Combine(dir.FullName,"versions")) &&
                 !(Directory.Exists(Path.Combine(dir.FullName,"mods")) && Directory.Exists(Path.Combine(dir.FullName,"config"))) &&
                 !File.Exists(Path.Combine(dir.FullName,".rinko-instance")))
-                throw new IOException("Не вижу папку Minecraft. Укажи папку сборки, игры или её mods.");
+                throw new IOException("Папка Minecraft не найдена. Укажите папку сборки, игры или её mods.");
             if (launcher != null) item.Name = launcher + "  /  " + dir.Name;
             if (modsSelected) item.Refresh=()=>Inspect(folder,launcher);
             return Validate(item,false);
@@ -175,7 +175,7 @@ static partial class Setup {
         if (match.Success) {
             item.Minecraft = match.Groups[2].Value;
             item.Loader = match.Groups[1].Value;
-        } else item.Problem = "У этой установки нет подходящего профиля Fabric. Создай новую сборку.";
+        } else item.Problem = "У этой установки нет подходящего профиля Fabric. Создайте новую сборку.";
         return Validate(item,false);
     }
     static IEnumerable<string> Folders(string root) {
@@ -275,7 +275,7 @@ static partial class Setup {
                 var game = labels.Contains("Legacy Launcher") && Directory.Exists(Path.Combine(dir,"mods")) ? dir : root;
                 add(dir,()=>{
                     var item = VersionFolder(root,game,id,label+"  /  "+id);
-                    if (game==root) item.Note="Общая папка mods. Проверь каталог игры в настройках лаунчера.";
+                    if (game==root) item.Note="Общая папка mods. Проверьте каталог игры в настройках лаунчера.";
                     if (found.Any(i=>i.Game==game && i.Loader==item.Loader && i.Minecraft==item.Minecraft && item.Loader!=null)) return null;
                     return item;
                 });

@@ -107,8 +107,8 @@ index 1e6a62b..1927128 100644
      'prompt-too-large': 'The character and current message exceed the context budget. Try a shorter message.',
      'answer-too-large': 'Response exceeded the size limit.',
      'incomplete-provider-stream': 'Response interrupted.',
-+    'minecraft-tools-unavailable': 'Не удалось получить инструменты Minecraft. Проверь состояние в панели Minecraft и повтори ответ.',
-+    'minecraft-state-unavailable': 'Бот недоступен. Обнови список ботов в панели Minecraft.',
++    'minecraft-tools-unavailable': 'Не удалось получить инструменты Minecraft. Проверьте состояние в панели Rinko и повторите запрос.',
++    'minecraft-state-unavailable': 'Бот недоступен. Обновите список ботов в панели Rinko.',
 +    'invalid-tool-decision': 'Модель дважды вернула неверный формат. Этот шаг не запущен. Можно повторить ответ.',
    };
    return messages[reason] ?? reason;

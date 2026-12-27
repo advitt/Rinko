@@ -153,6 +153,8 @@ class Tests {
             Check(shape.CornerRadius.TopLeft<=browse.ActualHeight/2,"compact folder button radius");
             dropdown("Filter");
             dropdown("Choices");
+            var hint=(System.Windows.Controls.TextBlock)grid.FindName("Hint");
+            Check(hint.Text.Contains("Закройте игру"),"polite install reminder");
             save(args[1]);
             dialog.Switch(true);
             dialog.Shell.UpdateLayout();

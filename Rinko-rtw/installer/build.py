@@ -1,4 +1,4 @@
-"""Create offline Fabric kits and lazy web modules from local release artifacts."""
+"""Package Rinko JARs for the panel. Build the Windows installers separately."""
 import base64
 from hashlib import sha256
 from io import BytesIO
@@ -58,14 +58,13 @@ def setup_archive(version, mods):
         archive.writestr(ZipInfo("licenses/THIRD-PARTY-NOTICES.txt"), (avatar / "THIRD-PARTY-NOTICES.txt").read_bytes())
         with ZipFile(BytesIO(next(v for k,v in mods.items() if k.startswith("fabric-api-")))) as api:
             archive.writestr(ZipInfo("licenses/LICENSE-fabric-api"), api.read("LICENSE-fabric-api"))
-        # Fixed-size, uncompressed, final entry. Only its colors and two CRCs
-        # change when the panel exports the active Rintawa palette.
+        # Standalone installations follow the system theme by default.
         archive.writestr(ZipInfo("Rinko.theme"), b"R1|A" + b"|000000"*12)
     return path
 
 
 def panel_app(releases):
-    """Build a single Windows setup with local, immutable versions of the mods."""
+    """Build the Windows setup with offline versions and optional GitHub releases."""
     assets = source / "embedded"
     assets.mkdir(parents=True, exist_ok=True)
     resources = {}
@@ -92,9 +91,37 @@ def panel_app(releases):
                here / "Window.cs", catalog, *resources.values()])
 
 
-def build_catalog():
+def release_files():
     conf = dict(re.findall(r"^(\w+)=(\S+)", (root / "Rinko/gradle.properties").read_text(), re.M))
     current = conf["mod_version"]
+    versions = [(current, Path(os.environ.get("RINKO_RELEASE_JAR") or root / "Rinko/build/libs" / ("rinko-" + current + ".jar")))]
+    for previous in ("0.2.83-hug.10", "0.2.83-hug.9", "0.2.83-hug.8", "0.2.83-hug.7"):
+        previous_jar = root / "dist" / previous / ("rinko-" + previous + ".jar")
+        if current != previous and previous_jar.is_file():
+            versions.append((previous, previous_jar))
+
+    return conf, versions
+
+
+def build_catalog():
+    """The RTW contains only Rinko JARs, never the base, API or Windows binaries."""
+    conf, versions = release_files()
+    catalog, modules = [], {}
+    for version, path in versions:
+        data = mod(path, "rinko", version)
+        parts = []
+        for start in range(0, len(data), 384 * 1024):
+            chunk = data[start:start + 384 * 1024]
+            key = sha256(chunk).hexdigest()
+            parts.append(key)
+            modules["web/payload-" + key + ".js"] = b'export default "' + base64.b64encode(chunk) + b'";'
+        jar = dict(name=path.name, size=len(data), digest="sha256:" + sha256(data).hexdigest(), parts=parts)
+        catalog.append(dict(version=version, minecraft=conf["minecraft_version"], jar=jar))
+    return catalog, modules
+
+
+def build_windows():
+    conf, versions = release_files()
     base_version = conf["byakushiki_version"]
     api_version = conf["fabric_version"]
     api_name = "fabric-api-" + api_version + ".jar"
@@ -106,40 +133,10 @@ def build_catalog():
     base_name = "tungsten-bot-" + base_version + ".jar"
     base = Path(os.environ.get("RINKO_BYAKUSHIKI") or root / "tungsten-bot/build/libs" / base_name)
     common = {base_name: mod(base, "tungstenbot", base_version), api_name: mod(Path(api), "fabric-api", api_version)}
-    versions = [(current, Path(os.environ.get("RINKO_RELEASE_JAR") or root / "Rinko/build/libs" / ("rinko-" + current + ".jar")))]
-    for previous in ("0.2.83-hug.10", "0.2.83-hug.9", "0.2.83-hug.8", "0.2.83-hug.7"):
-        previous_jar = root / "dist" / previous / ("rinko-" + previous + ".jar")
-        if current != previous and previous_jar.is_file():
-            versions.append((previous, previous_jar))
-
-    catalog, modules, releases = [], {}, []
-    def descriptor(name, data):
-        # Shared ZIP prefixes and JARs are stored only once. Import them
-        # on demand using the same bundle policy as the panel's JS.
-        parts = []
-        for start in range(0, len(data), 384 * 1024):
-            chunk = data[start:start + 384 * 1024]
-            key = sha256(chunk).hexdigest()
-            parts.append(key)
-            modules["web/payload-" + key + ".js"] = b'export default "' + base64.b64encode(chunk) + b'";'
-        desc = dict(name=name, size=len(data), digest="sha256:" + sha256(data).hexdigest(), parts=parts)
-        if name.endswith(".zip"):
-            with ZipFile(BytesIO(data)) as z:
-                info = z.getinfo("Rinko.theme")
-                central = len(data) - 22 - 46 - len(info.filename)
-                assert data[central:central+4] == b"PK\x01\x02" and info.compress_type == ZIP_STORED
-                desc["theme"] = dict(start=info.header_offset, central=central, length=info.file_size)
-        return desc
-
-    for version, path in versions:
-        jar = mod(path, "rinko", version)
-        releases.append((version, {**common, path.name: jar}))
-        kit = setup_archive(*releases[-1])
-        catalog.append(dict(version=version, minecraft=conf["minecraft_version"],
-                            zip=descriptor(kit.name, kit.read_bytes()), jar=descriptor(path.name, jar)))
+    releases = [(version, {**common, path.name: mod(path, "rinko", version)}) for version, path in versions]
     panel_app(releases)
-    return catalog, modules
+    return setup_archive(*releases[0])
 
 
 if __name__ == "__main__":
-    print([v["zip"]["name"] for v in build_catalog()[0]])
+    print(build_windows())

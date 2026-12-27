@@ -73,7 +73,7 @@ export function createDevInbox(client: Client, chats: DomainClient) {
         }
       } catch (error) {
         if (error instanceof DomainError && error.code === 'not-found') {
-          throw new Error('Запись /rin ещё не подтверждена; повторная отправка отключена.');
+          throw new Error('Запись /rin ещё не подтверждена. Повторная отправка отключена.');
         }
         throw error;
       }
@@ -122,8 +122,8 @@ export type { Receipt };
 export type Gesture = { source: string; id: string; botId: string; conversationId: string; kind: 'petted' | 'petting_rejected' };
 const eventsPoint = 'rintawa/events/v1';
 const observation = {
-  petted: 'Игрок мягко гладит тебя по голове.',
-  petting_rejected: 'Игрок слишком резко гладил тебя по голове. Тебе это не понравилось.',
+  petted: 'Игрок мягко гладит вас по голове.',
+  petting_rejected: 'Игрок слишком резко гладил вас по голове. Вам это не понравилось.',
 };
 
 export function createReactions(client: Client, chats: DomainClient) {

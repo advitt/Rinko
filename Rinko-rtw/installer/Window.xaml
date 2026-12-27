@@ -215,7 +215,7 @@
               </ScrollViewer>
             </DockPanel>
           </Border>
-          <CheckBox x:Name="Confirm" Grid.Row="3" Foreground="{DynamicResource Text}" FontSize="13" VerticalContentAlignment="Center" Margin="4,12,0,0" Content="Я проверил Minecraft 1.21.1 и Fabric Loader 0.16.7 или новее"/>
+          <CheckBox x:Name="Confirm" Grid.Row="3" Foreground="{DynamicResource Text}" FontSize="13" VerticalContentAlignment="Center" Margin="4,12,0,0" Content="Подтверждаю, что установлены Minecraft 1.21.1 и Fabric Loader 0.16.7+"/>
         </Grid>
         <Grid Grid.Row="1" x:Name="NewView" Margin="0,20,0,0" Visibility="Collapsed">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>

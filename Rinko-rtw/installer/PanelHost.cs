@@ -30,7 +30,7 @@ static class PanelHost {
     internal static void Run(Application app,string[] args) {
         if (args.Length==0) {
             if (Open(new OpenWindow { version=Catalog.Version,colors="" })==200) app.Run();
-            else MessageBox.Show("Не удалось подготовить моды. Проверь папку временных файлов.","Rinko");
+            else MessageBox.Show("Не удалось подготовить моды. Проверьте папку временных файлов.","Rinko");
             return;
         }
         int pid;

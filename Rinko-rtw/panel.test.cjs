@@ -23,7 +23,7 @@ function host() {
         return {digest:'sha256:'+digest,size:String(bytes.length),mediaType:'application/octet-stream'};
       }
       if (method === 'ui.asset-download') { mock.download=args.name; return; }
-      if (method === 'ui.asset-download-status') return {status: mock.download.endsWith('.jar') ? 'idle':'ready'};
+      if (method === 'ui.asset-download-status') return {status: mock.cancelDownload ? 'idle':'ready'};
       if (method !== 'ui.request-permissions') throw Error(method);
       if (args.httpOrigins?.[0]==='https://api.github.com') {
         mock.canFetch=true;
@@ -106,19 +106,15 @@ async function test(page) {
   const js = read('build/dev/main.js');
   assert.match(js, /await connectPanel\(/);
   const files={};
-  const file = (name,bytes,theme) => {
+  const file = (name,bytes) => {
     const key=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
     files['/payload-'+key+'.js']=['text/javascript','export default "'+bytes.toString('base64')+'";'];
-    return {name,size:bytes.length,parts:[key],digest:'sha256:'+key,theme};
+    return {name,size:bytes.length,parts:[key],digest:'sha256:'+key};
   };
-  const fake=Buffer.alloc(208);
-  fake.writeUInt32LE(0x04034b50,0);
-  fake.write('Rinko.themeR1|A'+'|000000'.repeat(12),30);
-  fake.writeUInt32LE(0x02014b50,129);
   const catalog = [11,10,9,8,7].map(n=>({version:'0.2.83-hug.'+n,minecraft:'1.21.1',
-    zip:file('test'+n+'.zip',fake,{start:0,central:129,length:88}),jar:file('test'+n+'.jar',Buffer.from('jar'))}));
+    jar:file('test'+n+'.jar',Buffer.from('jar'))}));
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.18').replace('__RINKO_CATALOG__', JSON.stringify(catalog).replaceAll('"','&quot;'))],
+    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.19').replace('__RINKO_CATALOG__', JSON.stringify(catalog).replaceAll('"','&quot;'))],
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
       function testConnect(onTheme) {
@@ -311,7 +307,13 @@ async function test(page) {
   assert.equal(await page.isVisible('#open-note'),false);
   assert.equal(await label('open-note'),'');
   assert.match(await label('open-installer'),/Открыть установщик/);
-  assert.ok(await page.evaluate(()=>document.querySelector('#download-kit').getBoundingClientRect().top -
+  assert.equal(await page.locator('#download-kit,#kit-size').count(),0);
+  assert.deepEqual(await page.locator('#install > button').evaluateAll(rows=>rows.map(el=>el.id)),['open-installer','download-jar']);
+  const guide=await page.locator('.guide').textContent();
+  assert.doesNotMatch(guide,/ZIP|скачай комплект/i);
+  assert.match(guide,/Если вы запустили Ринтаву/);
+  assert.match(guide,/Выберите сборку или создайте новую/);
+  assert.ok(await page.evaluate(()=>document.querySelector('#download-jar').getBoundingClientRect().top -
     document.querySelector('#open-installer').getBoundingClientRect().bottom <= 9));
   const requests=await page.evaluate(()=>mock.installerRequests);
   assert.equal(requests.length,3);
@@ -321,25 +323,24 @@ async function test(page) {
   assert.equal(requests[1].open_installer.version,'0.2.83-hug.11');
   assert.match(requests[1].open_installer.colors,/^R1\|L/);
   await page.selectOption('#release','0.2.83-hug.7');
-  await page.evaluate(()=>{mock.installerOffline=true;});
+  await page.evaluate(()=>{mock.installerOffline=true;mock.cancelDownload=true;});
   await page.click('#open-installer');
-  await page.waitForFunction(()=>document.querySelector('#open-note').textContent.includes('ZIP'));
+  await page.waitForFunction(()=>document.querySelector('#open-note').textContent.includes('Только мод'));
   assert.equal(await page.evaluate(()=>mock.installerRequests.at(-1).open_installer.version),'0.2.83-hug.7');
-  assert.ok(await page.isEnabled('#download-kit'));
+  assert.ok(await page.isEnabled('#download-jar'));
   await page.click('#download-jar');
   await page.waitForFunction(() => !document.querySelector('#download-jar').disabled);
   assert.equal(await page.evaluate(() => mock.download),'test7.jar');
   assert.match(await label('download-notice'),/отменено/);
   await page.selectOption('#release','0.2.83-hug.10');
-  await page.click('#download-kit');
-  await page.waitForFunction(() => !document.querySelector('#download-kit').disabled);
-  assert.equal(await page.evaluate(() => mock.download),'test10.zip');
-  assert.match(await label('download-notice'),/Rinko-Setup/);
-  assert.match(await page.evaluate(()=>mock.bytes.slice(41,129)),/^R1\|L\|f7f5ff\|ffffff/);
-  await page.evaluate(()=>window.setTheme('dark'));
-  await page.click('#download-kit');
-  await page.waitForFunction(() => !document.querySelector('#download-kit').disabled);
-  assert.match(await page.evaluate(()=>mock.bytes.slice(41,129)),/^R1\|D\|151222\|211b35/);
+  await page.evaluate(()=>{mock.installerOffline=false;mock.cancelDownload=false;window.setTheme('dark');});
+  await page.click('#open-installer');
+  await page.waitForFunction(()=>!document.querySelector('#open-installer').disabled);
+  assert.match(await page.evaluate(()=>mock.installerRequests.at(-1).open_installer.colors),/^R1\|D\|151222\|211b35/);
+  await page.click('#download-jar');
+  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
+  assert.equal(await page.evaluate(()=>mock.download),'test10.jar');
+  assert.match(await label('download-notice'),/Замените .*mods/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.click('#check-releases');
   await page.waitForFunction(()=>document.querySelector('#release').textContent.includes('main'));
@@ -352,11 +353,11 @@ async function test(page) {
   assert.equal(await page.evaluate(()=>mock.download),'test9.jar');
   assert.equal(await page.evaluate(()=>mock.remoteId),undefined);
   await page.selectOption('#release','0.3.0');
-  assert.ok(await page.isHidden('#download-kit'));
+  assert.equal(await page.locator('#download-kit').count(),0);
   await page.evaluate(()=>{mock.limited=true;});
   await page.click('#download-jar');
   await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
-  assert.match(await label('download-notice'),/Лимит GitHub/);
+  assert.match(await label('download-notice'),/Лимит GitHub\. Повторите/);
   await page.evaluate(()=>{mock.limited=false;});
   await page.evaluate(()=>{mock.corrupt=true;mock.download='';});
   await page.click('#download-jar');
@@ -372,12 +373,12 @@ async function test(page) {
   await page.waitForFunction(()=>document.querySelector('#release-note').textContent.includes('недоступен'));
   assert.equal(await page.locator('#release option').count(),5);
   assert.equal(await value('release'),'0.2.83-hug.11');
-  assert.ok(await page.isVisible('#download-kit'));
+  assert.ok(await page.isVisible('#download-jar'));
   await page.evaluate(()=>{ mock.bots=[]; mock.online=true; mock.players=['Alex']; });
   await page.waitForFunction(() => document.querySelector('#world-label').textContent.includes('Мир найден'),null,{timeout:6500});
   await idle();
   assert.ok(await page.isHidden('#install'));
-  assert.match(await label('hint'),/bot spawn/);
+  assert.match(await label('hint'),/Создайте бота командой \/bot spawn/);
   await page.evaluate(()=>{ mock.bots=[{id:'new-id',name:'NewBot'}]; });
   await page.waitForFunction(()=>document.querySelector('#bots').value==='new-id',null,{timeout:6500});
   assert.equal(await page.evaluate(() => mock.sent.length),sent);

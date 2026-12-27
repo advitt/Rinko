@@ -2,13 +2,13 @@ import { listReleases, origins, readJar, type Offer } from './releases';
 import { minecraftRequest } from './minecraft-client';
 import { encodeBytes, type Client, type AssetRef } from '@rintawa/bridge';
 
-type Payload = { remote?: Offer; name: string; size: number; digest: string; parts: string[]; theme?: { start: number; central: number; length: number } };
-type Release = { channel?: Offer['channel']; minecraft: string; version: string; zip?: Payload; jar: Payload };
+type Payload = { remote?: Offer; name: string; size: number; digest: string; parts: string[] };
+type Release = { channel?: Offer['channel']; minecraft: string; version: string; jar: Payload };
 
 // The shell owns the file save. Pass only resolved colors to the offline installer.
 function colors(): string {
   const ctx = document.createElement('canvas').getContext('2d');
-  if (!ctx || !crypto.subtle) return '';
+  if (!ctx) return '';
   const root = document.documentElement;
   const style = getComputedStyle(root);
   const values = ['background','surface','text','muted','border','accent','on-accent',
@@ -21,30 +21,7 @@ function colors(): string {
   return 'R1|' + (root.style.colorScheme === 'dark' ? 'D' : 'L') + values.map(v => '|' + v.slice(1)).join('');
 }
 
-async function checksum(data: Uint8Array) {
-  const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(data));
-  return 'sha256:' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
-}
-
-async function themedKit(data: Uint8Array, file: Payload, theme: string) {
-  const spec = file.theme!;
-  if (await checksum(data) !== file.digest || theme.length !== spec.length) throw Error('bad-payload');
-  const entry = new DataView(data.buffer);
-  const offset = spec.start + 30 + 'Rinko.theme'.length;
-  if (entry.getUint32(spec.start,true)!==0x04034b50 || entry.getUint32(spec.central,true)!==0x02014b50 ||
-      new TextDecoder().decode(data.slice(offset-11, offset+4))!=='Rinko.themeR1|A') throw Error('bad-payload');
-  let crc = -1;
-  for (const byte of new TextEncoder().encode(theme)) {
-    crc ^= byte;
-    for (let i=0; i<8; i++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-  }
-  data.set(new TextEncoder().encode(theme), offset);
-  entry.setUint32(spec.start+14, ~crc, true);
-  entry.setUint32(spec.central+16, ~crc, true);
-  return checksum(data);
-}
-
-async function prepare(client: Client, file: Payload, theme: string, progress: (n: number) => void) {
+async function prepare(client: Client, file: Payload, progress: (n: number) => void) {
   const handle = await client.request('asset-store.begin-upload', {
     name: null, mediaType: 'application/octet-stream', expectedSize: String(file.size),
   });
@@ -60,7 +37,6 @@ async function prepare(client: Client, file: Payload, theme: string, progress: (
       for (let i=0; i<chunk.length; i++) data[written++] = chunk.charCodeAt(i);
     }
     if (written!==file.size) throw Error('bad-payload');
-    const expected = theme ? await themedKit(data,file,theme) : file.digest;
     for (let i=0; i<data.length; i+=32768) {
       const bytes=data.subarray(i,i+32768);
       await client.request('asset-store.append-upload', { handle, bytes: encodeBytes(bytes) });
@@ -69,7 +45,7 @@ async function prepare(client: Client, file: Payload, theme: string, progress: (
     }
     const reference = await client.request('asset-store.finish-upload', { handle }) as AssetRef;
     finished = true;
-    if (reference.digest !== expected || Number(reference.size) !== file.size || written !== file.size)
+    if (reference.digest !== file.digest || Number(reference.size) !== file.size || written !== file.size)
       throw Error('bad-payload');
     return reference;
   } finally {
@@ -80,7 +56,6 @@ async function prepare(client: Client, file: Payload, theme: string, progress: (
 export function setupDownloads(client: Client) {
   const panel = document.getElementById('install')!;
   const picker = document.getElementById('release') as HTMLSelectElement;
-  const kit = document.getElementById('download-kit') as HTMLButtonElement;
   const open = document.getElementById('open-installer') as HTMLButtonElement;
   const note = document.getElementById('open-note')!;
   const openLabel = open.querySelector('span')!;
@@ -114,7 +89,7 @@ export function setupDownloads(client: Client) {
     picker.replaceChildren();
     for (const [i,v] of rows.entries()) {
       const channel = v.channel;
-      const source = channel ? '  ·  '+channel : online.length ? '  ·  В комплекте' : i===0 ? '  ·  Новая' : '';
+      const source = channel ? '  ·  '+channel : online.length ? '  ·  Встроена' : i===0 ? '  ·  Новая' : '';
       picker.add(new Option(v.minecraft+'  ·  '+v.version.replace(/^0\.2\.83-/, '')+source,v.version));
     }
     if (selected && rows.some(v=>v.version===prior)) picker.value = prior;
@@ -134,15 +109,15 @@ export function setupDownloads(client: Client) {
       const code = error instanceof Error ? error.message : '';
       if (code==='permission-required' && manual && !retry) {
         pendingAccess = Date.now()+60000;
-        message.textContent = 'Разреши доступ к GitHub для проверки версий.';
+        message.textContent = 'Разрешите доступ к GitHub для проверки версий.';
         await client.request('ui.request-permissions',{
           componentId:'backend',runtime:['http-request'],httpOrigins:origins,secretRead:[],
         }).catch(()=>{ message.textContent='Нет доступа к GitHub.'; });
       } else if (manual || code!=='permission-required') {
         // Restore the embedded JARs if connectivity was lost after an earlier refresh.
         if (!working && !permissionPending && versions.some(v=>v.channel)) render([]);
-        message.textContent = code==='release-limit' ? 'Лимит GitHub. Повтори проверку позже.'
-          : 'GitHub недоступен. Можно выбрать версию из комплекта.';
+        message.textContent = code==='release-limit' ? 'Лимит GitHub. Повторите проверку позже.'
+          : 'GitHub недоступен. Можно выбрать встроенную версию.';
       }
     } finally {
       checking = false;
@@ -163,8 +138,6 @@ export function setupDownloads(client: Client) {
     note.textContent = '';
     const release = versions[picker.selectedIndex];
     const size = (file: Payload) => (file.size / 1048576).toFixed(1).replace('.', ',') + ' МБ';
-    kit.hidden = !release.zip;
-    document.getElementById('kit-size')!.textContent = release.zip ? 'ZIP · ' + size(release.zip) : '';
     document.getElementById('jar-size')!.textContent = 'JAR · ' + size(release.jar);
     label.textContent = '';
   }
@@ -183,12 +156,12 @@ export function setupDownloads(client: Client) {
 
   function lock(value: boolean) {
     check.disabled = value || checking;
-    open.disabled = picker.disabled = kit.disabled = jar.disabled = more.disabled = working = value;
+    open.disabled = picker.disabled = jar.disabled = more.disabled = working = value;
   }
 
   async function launch(mayRequest: boolean) {
     if (working || picker.selectedIndex < 0) return;
-    const {version,zip} = versions[picker.selectedIndex];
+    const {version,jar:payload} = versions[picker.selectedIndex];
     permissionPending = undefined;
     lock(true);
     note.dataset.state = '';
@@ -201,19 +174,19 @@ export function setupDownloads(client: Client) {
           port:18765, open_installer:{version, colors:palette, check_only},
         });
       let result = await request(false);
-      const deadline = Date.now() + (zip ? 15000 : 65000);
+      const deadline = Date.now() + (payload.remote ? 65000 : 15000);
       while (result.opening && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 250));
         result = await request(true);
       }
       if (result.opened) return;
       if (result.opening) {
-        note.textContent = 'Запуск занимает больше времени. Проверь окно Rinko на панели задач.';
+        note.textContent = 'Запуск занимает больше времени. Проверьте окно Rinko на панели задач.';
       } else if (result.error === 'permission-required' && mayRequest) {
         // The shell acknowledges the prompt immediately. Only retry for this click
         // after a policy update, never during discovery or on a later panel visit.
         permissionPending = {version,until:Date.now()+60000};
-        note.textContent = 'Разреши доступ к локальному установщику на порту 18765.';
+        note.textContent = 'Разрешите доступ к локальному установщику на порту 18765.';
         openLabel.textContent = openTitle;
         lock(false);
         await client.request('ui.request-permissions', {
@@ -221,17 +194,16 @@ export function setupDownloads(client: Client) {
         });
         return;
       } else if (result.error === 'installer-busy') {
-        note.textContent = 'Закрой окно установки другой версии и повтори.';
+        note.textContent = 'Закройте окно установки другой версии и повторите попытку.';
       } else if (result.error === 'installer-version') {
-        note.textContent = zip ? 'Для этой версии скачай комплект ZIP ниже.' : 'Обнови установщик или скачай JAR ниже.';
+        note.textContent = 'Обновите установщик или выберите «Только мод».';
       } else if (result.error === 'permission-required') {
         note.textContent = 'Нет доступа к установщику. Можно скачать мод ниже.';
       } else throw Error('offline');
     } catch {
       permissionPending = undefined;
       note.dataset.state = 'error';
-      note.textContent = zip ? 'Установщик не найден. Запусти комплект Windows через start-windows.cmd или скачай ZIP ниже.'
-        : 'Не удалось открыть установщик. Проверь подключение или скачай JAR ниже.';
+      note.textContent = 'Запустите Ринтаву через start-windows.cmd или выберите «Только мод».';
     } finally {
       openLabel.textContent = openTitle;
       lock(false);
@@ -246,9 +218,9 @@ export function setupDownloads(client: Client) {
   });
   open.onclick = () => void launch(true);
 
-  async function download(kind: 'zip' | 'jar') {
+  async function download() {
     if (working) return;
-    const file = versions[picker.selectedIndex][kind];
+    const file = versions[picker.selectedIndex]?.jar;
     if (!file) return;
     permissionPending = undefined;
     note.textContent = '';
@@ -259,12 +231,11 @@ export function setupDownloads(client: Client) {
     meter.hidden = false;
     meter.value = 0;
     try {
-      const palette = file.theme ? colors() : '';
-      const key = file.digest + palette;
-      const reference = prepared.get(key) ?? await prepare(client, file, palette, n => { meter.value = n; });
+      const key = file.digest;
+      const reference = prepared.get(key) ?? await prepare(client, file, n => { meter.value = n; });
       prepared.set(key,reference);
       meter.hidden = true;
-      label.textContent = 'Подтверди сохранение файла в Ринтаве.';
+      label.textContent = 'Подтвердите сохранение файла в Ринтаве.';
       await client.request('ui.asset-download', {reference, name: file.name});
       for (;;) {
         const {status} = await client.request('ui.asset-download-status') as {status: string};
@@ -273,9 +244,8 @@ export function setupDownloads(client: Client) {
           continue;
         }
         if (status === 'idle') label.textContent = 'Скачивание отменено.';
-        else if (status === 'ready') label.textContent = kind === 'zip'
-          ? 'Распакуй ZIP целиком и открой Rinko-Setup.exe. Выбери готовую сборку или создай новую, затем войди в мир.'
-          : 'Помести JAR в mods вместе с Byakushiki 0.2.5 и Fabric API для 1.21.1. Убери старую версию Ринко.';
+        else if (status === 'ready')
+          label.textContent = 'Замените старый JAR Rinko в папке mods. Для Minecraft 1.21.1 нужны Byakushiki 0.2.5 и Fabric API.';
         else {
           prepared.delete(key);
           label.textContent = 'Сохранение отменено или файл недоступен. Можно скачать ещё раз.';
@@ -285,7 +255,7 @@ export function setupDownloads(client: Client) {
     } catch (error) {
       label.dataset.state = 'error';
       if (file.remote && error instanceof Error && error.message==='permission-required') {
-        label.textContent = 'Разреши загрузку из GitHub и повтори скачивание.';
+        label.textContent = 'Разрешите загрузку из GitHub и повторите скачивание.';
         await client.request('ui.request-permissions',{
           componentId:'backend',runtime:['http-request'],httpOrigins:origins,secretRead:[],
         }).catch(()=>{});
@@ -293,7 +263,7 @@ export function setupDownloads(client: Client) {
       }
       const code = (error as {code?:string})?.code;
       if (code === 'permission-denied' || code === 'forbidden') {
-        label.textContent = 'Разреши панели чтение и импорт ресурсов, затем повтори скачивание.';
+        label.textContent = 'Разрешите панели чтение и импорт ресурсов, затем повторите скачивание.';
         await client.request('ui.request-permissions', {
           componentId:'panel', runtime:['asset-read','asset-import'], httpOrigins:[], secretRead:[],
         }).catch(() => {});
@@ -301,19 +271,18 @@ export function setupDownloads(client: Client) {
       }
       const reason = error instanceof Error ? error.message : '';
       if (reason === 'bad-payload' || reason === 'invalid-response')
-        label.textContent = 'Файл не прошёл проверку. Обнови список версий.';
+        label.textContent = 'Файл не прошёл проверку. Обновите список версий.';
       else if (reason === 'release-limit')
-        label.textContent = 'Лимит GitHub. Повтори скачивание позже.';
+        label.textContent = 'Лимит GitHub. Повторите скачивание позже.';
       else if (file.remote)
-        label.textContent = 'Не удалось получить JAR. Обнови список версий и повтори скачивание.';
-      else label.textContent = 'Не удалось сохранить файл. Проверь разрешения панели и повтори скачивание.';
+        label.textContent = 'Не удалось получить JAR. Обновите список версий и повторите скачивание.';
+      else label.textContent = 'Не удалось сохранить файл. Проверьте разрешения панели и повторите скачивание.';
     } finally {
       meter.hidden = true;
       lock(false);
       if (found && !panel.hidden) expanded = true;
     }
   }
-  kit.onclick = () => void download('zip');
-  jar.onclick = () => void download('jar');
+  jar.onclick = () => void download();
   return show;
 }

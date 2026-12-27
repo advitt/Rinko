@@ -63,7 +63,7 @@ export async function createChatSync(client: Client, reportError: (error: string
       port: binding.port, inbox: binding.player,
       inbox_binding: { conversation: binding.conversation, head: binding.inboxHead, session:binding.sessionId },
     });
-    if (response.error==='stale-session') throw new Error('Сеанс завершён или открыт в другой панели. Подключись заново.');
+    if (response.error==='stale-session') throw new Error('Сеанс завершён или открыт в другой панели. Подключитесь заново.');
     if (!Array.isArray(response.messages)) throw new Error(`Нет связи с очередью Minecraft${response.error ? ` (${response.error})` : ''}.`);
     return {prompts:response.messages, gesture:response.gesture};
   }
@@ -74,18 +74,18 @@ export async function createChatSync(client: Client, reportError: (error: string
         worldId, serverId:binding.serverId, replaceBot:binding.replaceBot, replaceChat:binding.replaceChat,
         sessionId:binding.sessionId, actorId:binding.actorId, motion:role==='start' ? traits(binding.motion) : undefined },
     });
-    if (reply.error === 'player-offline') throw new Error('Игрок вышел из мира. Обнови список игроков.');
+    if (reply.error === 'player-offline') throw new Error('Игрок вышел из мира. Обновите список игроков.');
     // The mod returns 422 before opening the session if it cannot save a companion.
     // Retry once without saving, never after a timeout or an ambiguous delivery.
     if (role === 'start' && binding.remember && reply.error === 'binding-unavailable') {
       binding.remember = false;
       return signal(binding, role);
     }
-    if (reply.error==='binding-changed') throw new Error('Привязка изменилась. Обнови список и подтверди замену.');
-    if (reply.error==='pending-messages') throw new Error('В другом чате остались сообщения. Вернись в него для доставки или после отключения введи /rin-discard confirm, чтобы удалить очередь.');
+    if (reply.error==='binding-changed') throw new Error('Привязка изменилась. Обновите список и подтвердите замену.');
+    if (reply.error==='pending-messages') throw new Error('В другом чате остались сообщения. Вернитесь в него для доставки или после отключения введите /rin-discard confirm, чтобы удалить очередь.');
     if (role==='stop' && reply.error==='stale-session') return;
-    if (role==='stop' && !reply.delivered) throw new Error('Игра не подтвердила отключение. Повтори попытку.');
-    if (!reply.delivered) throw new Error('Не удалось подключить чат Rinko. Проверь связь и повтори попытку.');
+    if (role==='stop' && !reply.delivered) throw new Error('Игра не подтвердила отключение. Повторите попытку.');
+    if (!reply.delivered) throw new Error('Не удалось подключить чат Rinko. Проверьте связь и повторите попытку.');
   }
 
   async function poll(current: NonNullable<typeof session>) {
@@ -115,7 +115,7 @@ export async function createChatSync(client: Client, reportError: (error: string
             }, binding.actorId);
           } catch (error) {
             if (message(error)!=='invalid-character-reply') throw error;
-            notice='Ответ персонажа не удалось прочитать. Действие могло начаться. Проверь задания перед повтором.';
+            notice='Ответ персонажа не удалось прочитать. Действие могло начаться. Проверьте задания перед повтором.';
             await minecraftRequest(client,{port:binding.port,chat:{
               conversationId:binding.conversation, sessionId:binding.sessionId, player:binding.player,
               role:'assistant', character:'Ринко', messageId:prompt.id, text:notice
@@ -134,14 +134,14 @@ export async function createChatSync(client: Client, reportError: (error: string
             binding.receipt=undefined;
           } else {
             blocked=true;
-            notice='Игра не вернула сообщение '+receipt.event+'. Результат неизвестен. Проверь историю чата перед продолжением.';
+            notice='Игра не вернула сообщение '+receipt.event+'. Результат неизвестен. Проверьте историю чата перед продолжением.';
           }
         }
       }
     } catch (error) {
       if (binding.receipt && !current.abort.signal.aborted) {
         blocked=true;
-        notice=message(error)+' Проверь в чате результат сообщения '+binding.receipt.event+'.';
+        notice=message(error)+' Проверьте в чате результат сообщения '+binding.receipt.event+'.';
       } else errors.push(message(error));
     }
     finally { clearInterval(keepAlive); }
@@ -240,7 +240,7 @@ export async function createChatSync(client: Client, reportError: (error: string
         && previous.port === link.port && previous.botId === link.botId && previous.actorId === link.actorId
         && previous.serverId === link.serverId ? previous : null;
       if (!saved && previous?.receipt && previous.serverId===link.serverId)
-        throw new Error('Сначала проверь неподтверждённое сообщение в предыдущем чате.');
+        throw new Error('Сначала проверьте неподтверждённое сообщение в предыдущем чате.');
       const binding: Binding = {
         ...link, sessionId:crypto.randomUUID(),
         cursor: saved?.cursor ?? (RINTAWA_DEV ? recent.conversation.lastEntryId : recent.head) ?? '',

@@ -27,7 +27,7 @@ static partial class Setup {
     internal static void VerifyRinko(string path,string version) {
         var mod=ReadMod(path);
         if (mod==null || mod.id!="rinko" || mod.version!=version)
-            throw new IOException("Проверь версию Rinko в выбранном релизе.");
+            throw new IOException("Проверьте версию Rinko в выбранном релизе.");
     }
     static Mod ReadMod(string path) {
         using (var jar = ZipFile.OpenRead(path)) {
@@ -60,16 +60,16 @@ static partial class Setup {
     public static Plan Preview(Instance instance, string source, Dictionary<string,string> files) {
         if (instance.Problem != null) throw new IOException(instance.Problem);
         var plan = new Plan { Folder = Path.Combine(instance.Game, "mods") };
-        if (IgnoreCase.Equals(Path.GetFullPath(source), plan.Folder)) throw new IOException("Распакуй установщик отдельно от игры.");
+        if (IgnoreCase.Equals(Path.GetFullPath(source), plan.Folder)) throw new IOException("Распакуйте установщик отдельно от игры.");
         var existing = new Dictionary<string,List<string>>();
         if (Directory.Exists(plan.Folder)) {
-            if (IsLink(plan.Folder)) throw new IOException("Папка mods является ссылкой. Выбери папку без перенаправления.");
+            if (IsLink(plan.Folder)) throw new IOException("Папка mods является ссылкой. Выберите папку без перенаправления.");
             foreach (var path in Directory.GetFiles(plan.Folder,"*.jar")) {
                 if (!IgnoreCase.Equals(Path.GetExtension(path), ".jar")) continue;
-                if (IsLink(path)) throw new IOException("В mods есть ссылка. Проверь " + Path.GetFileName(path));
+                if (IsLink(path)) throw new IOException("В mods есть ссылка. Проверьте " + Path.GetFileName(path));
                 Mod mod;
                 try { mod = ReadMod(path); }
-                catch (Exception) { throw new IOException("Не удалось прочитать мод " + Path.GetFileName(path) + ". Проверь файл."); }
+                catch (Exception) { throw new IOException("Не удалось прочитать мод " + Path.GetFileName(path) + ". Проверьте файл."); }
                 if (mod == null || mod.id == null) continue;
                 if (!existing.ContainsKey(mod.id)) existing.Add(mod.id,new List<string>());
                 existing[mod.id].Add(path);
@@ -78,16 +78,16 @@ static partial class Setup {
         foreach (var pair in files) {
             string name = pair.Key, path = Path.Combine(source, name);
             if (!File.Exists(path) || Digest(path) != pair.Value)
-                throw new IOException("Проверь содержимое архива. Распакуй весь ZIP, включая mods. Файл " + name);
+                throw new IOException("Проверьте содержимое архива. Распакуйте весь ZIP, включая mods. Файл " + name);
             var mod = ReadMod(path);
             List<string> old;
             if (!existing.TryGetValue(mod.id, out old)) old = new List<string>();
             string target = Path.Combine(plan.Folder,name);
             if (File.Exists(target) && !old.Contains(target, IgnoreCase))
-                throw new IOException("Имя занято другим файлом. Проверь " + name);
+                throw new IOException("Имя занято другим файлом. Проверьте " + name);
             if (mod.id == "fabric-api" && old.Count > 0) {
                 if (old.Count != 1 || !(ReadMod(old[0]).version ?? "").EndsWith("+1.21.1",StringComparison.Ordinal))
-                    throw new IOException("Проверь Fabric API в сборке. Оставь одну версию для Minecraft 1.21.1.");
+                    throw new IOException("Проверьте Fabric API в сборке. Оставьте одну версию для Minecraft 1.21.1.");
                 plan.Lines.Add("Оставить   " + Path.GetFileName(old[0]));
                 continue;
             }
@@ -104,10 +104,10 @@ static partial class Setup {
     public static string Install(Instance instance, string source, Dictionary<string,string> files, Plan expected) {
         var current = instance.Refresh == null ? Inspect(instance.Game) : instance.Refresh();
         if (current == null || !IgnoreCase.Equals(current.Game, instance.Game))
-            throw new IOException("Папка сборки изменилась. Обнови список.");
+            throw new IOException("Папка сборки изменилась. Обновите список.");
         var plan = Preview(current, source, files);
         if (!IgnoreCase.Equals(plan.Folder, expected.Folder) || plan.Summary != expected.Summary || instance.Loader != current.Loader || instance.Minecraft != current.Minecraft)
-            throw new IOException("Сборка изменилась. Выбери её заново.");
+            throw new IOException("Сборка изменилась. Выберите её заново.");
         if (plan.Old.Count == 0 && plan.Add.Count == 0) return null;
         string backup = Path.Combine(current.Game, "rinko-backups", DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         if (Directory.Exists(Path.GetDirectoryName(backup)) && IsLink(Path.GetDirectoryName(backup)))
@@ -143,8 +143,8 @@ static partial class Setup {
                 try { File.Move(Path.Combine(backup, Path.GetFileName(path)),path); }
                 catch (IOException) { failed.Add(path); }
             }
-            if (failed.Count > 0) throw new IOException("Проверь резервную копию в " + backup);
-            throw new IOException("Установка прервана. Закрой игру и проверь доступ к папке. " + error.Message);
+            if (failed.Count > 0) throw new IOException("Проверьте резервную копию в " + backup);
+            throw new IOException("Установка прервана. Закройте игру и проверьте доступ к папке. " + error.Message);
         }
         if (moved.Count == 0) {
             try { Directory.Delete(backup, false); } catch (IOException) { /* The JARs are in place. */ }
