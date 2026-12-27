@@ -25,6 +25,11 @@ function host() {
       if (method === 'ui.asset-download') { mock.download=args.name; return; }
       if (method === 'ui.asset-download-status') return {status: mock.download.endsWith('.jar') ? 'idle':'ready'};
       if (method !== 'ui.request-permissions') throw Error(method);
+      if (args.httpOrigins?.[0]==='https://api.github.com') {
+        mock.canFetch=true;
+        setTimeout(()=>mock.changed(),20);
+        return;
+      }
       if (args.httpOrigins?.[0]==='http://127.0.0.1:18765') {
         mock.canOpen=true;
         setTimeout(()=>mock.changed(),20);
@@ -38,6 +43,24 @@ function host() {
       const arg = JSON.parse(new TextDecoder().decode(data));
       const reply = v => [new TextEncoder().encode(JSON.stringify(v))];
       const ok = value => reply({ok: true, value});
+      if (arg.github) {
+        if (!mock.canFetch) return reply({error:'permission-required'});
+        const op = arg.github;
+        if (op.op==='list') return reply(mock.disconnected ? {error:'unreachable'} : {ticket:1});
+        if (op.op==='jar') {
+          mock.remoteId=op.id;
+          if (mock.limited) return reply({error:'release-limit'});
+          return reply({ticket:2});
+        }
+        if (op.ticket===2) return reply({chunk:mock.corrupt?'504b030405':'504b030401'});
+        const hash = await crypto.subtle.digest('SHA-256',new Uint8Array([80,75,3,4,1]));
+        const digest='sha256:'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+        return reply({entries:[{id:1,version:'0.3.0',channel:'main',size:5,digest},
+          {id:2,version:'0.2.83-hug.11',channel:'dev',size:5,digest},
+          {id:4,version:'0.2.83-hug.9',channel:'dev',size:3,
+            digest:JSON.parse(document.querySelector('#install').dataset.versions)[2].jar.digest},
+          {id:3,version:'invalid/name',channel:'dev',size:5,digest}]});
+      }
       if (arg.open_installer) {
         mock.installerRequests.push(arg);
         if (!mock.canOpen) return reply({error:'permission-required'});
@@ -95,7 +118,7 @@ async function test(page) {
   const catalog = [11,10,9,8,7].map(n=>({version:'0.2.83-hug.'+n,minecraft:'1.21.1',
     zip:file('test'+n+'.zip',fake,{start:0,central:129,length:88}),jar:file('test'+n+'.jar',Buffer.from('jar'))}));
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.17').replace('__RINKO_CATALOG__', JSON.stringify(catalog).replaceAll('"','&quot;'))],
+    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.18').replace('__RINKO_CATALOG__', JSON.stringify(catalog).replaceAll('"','&quot;'))],
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
       function testConnect(onTheme) {
@@ -318,6 +341,38 @@ async function test(page) {
   await page.waitForFunction(() => !document.querySelector('#download-kit').disabled);
   assert.match(await page.evaluate(()=>mock.bytes.slice(41,129)),/^R1\|D\|151222\|211b35/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.click('#check-releases');
+  await page.waitForFunction(()=>document.querySelector('#release').textContent.includes('main'));
+  assert.equal(await value('release'),'0.2.83-hug.10');
+  assert.equal(await page.locator('#release option').count(),6);
+  assert.match(await label('release'),/dev/);
+  await page.selectOption('#release','0.2.83-hug.9');
+  await page.click('#download-jar');
+  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
+  assert.equal(await page.evaluate(()=>mock.download),'test9.jar');
+  assert.equal(await page.evaluate(()=>mock.remoteId),undefined);
+  await page.selectOption('#release','0.3.0');
+  assert.ok(await page.isHidden('#download-kit'));
+  await page.evaluate(()=>{mock.limited=true;});
+  await page.click('#download-jar');
+  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
+  assert.match(await label('download-notice'),/Лимит GitHub/);
+  await page.evaluate(()=>{mock.limited=false;});
+  await page.evaluate(()=>{mock.corrupt=true;mock.download='';});
+  await page.click('#download-jar');
+  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
+  assert.equal(await page.evaluate(()=>mock.download),'');
+  assert.match(await label('download-notice'),/проверку/);
+  await page.evaluate(()=>{mock.corrupt=false;});
+  await page.click('#download-jar');
+  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
+  assert.equal(await page.evaluate(()=>mock.download),'rinko-0.3.0.jar');
+  await page.evaluate(()=>{mock.disconnected=true;});
+  await page.click('#check-releases');
+  await page.waitForFunction(()=>document.querySelector('#release-note').textContent.includes('недоступен'));
+  assert.equal(await page.locator('#release option').count(),5);
+  assert.equal(await value('release'),'0.2.83-hug.11');
+  assert.ok(await page.isVisible('#download-kit'));
   await page.evaluate(()=>{ mock.bots=[]; mock.online=true; mock.players=['Alex']; });
   await page.waitForFunction(() => document.querySelector('#world-label').textContent.includes('Мир найден'),null,{timeout:6500});
   await idle();

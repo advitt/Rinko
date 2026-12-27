@@ -70,6 +70,10 @@ button small { font-size:.82rem; font-weight:500; color:inherit; opacity:.9; whi
 .wide,.check { grid-column:1 / -1; }
 label { display:grid; gap:6px; font-size:.93rem; font-weight:600; min-width:0; }
 select,input[type=number] { width:100%; height:42px; border-radius:var(--rtw-radius-input,16px); padding:0 12px; border:1px solid var(--border); background:var(--background); font-size:1rem; font-weight:450; text-overflow:ellipsis; }
+.release-head { display:flex; align-items:center; justify-content:space-between; margin:-5px 0 5px; }
+#check-releases { min-height:30px; color:var(--accent); background:transparent; padding:4px 8px; margin-right:-5px; font-size:.86rem; gap:5px; }
+#check-releases:hover:enabled { background:var(--soft); }
+#release-note { margin:6px 0; font-size:.86rem; }
 #release { background:var(--surface); font-size:.96rem; }
 select:hover:enabled,input:hover:enabled { border-color:var(--accent); }
 .hint { margin-top:12px; overflow-wrap:anywhere; }

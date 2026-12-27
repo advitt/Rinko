@@ -1,0 +1,51 @@
+import type { Client } from '@rintawa/bridge';
+import { minecraftRequest } from './minecraft-client';
+
+export type Offer = {
+  id: number; version: string; channel: 'dev' | 'main'; size: number; digest: string;
+};
+type Reply = {
+  ticket?: number; pending?: boolean; chunk?: string; entries?: Offer[]; received?: number; error?: string;
+};
+export const origins = ['https://api.github.com', 'https://release-assets.githubusercontent.com'];
+
+async function ask(client: Client, github: Record<string, unknown>) {
+  const result = await minecraftRequest<Reply>(client, {port:0, github});
+  if (result.error) throw new Error(result.error);
+  return result;
+}
+
+async function wait(client: Client, id?: number, progress?: (n:number) => void) {
+  const {ticket} = await ask(client, id === undefined ? {op:'list'} : {op:'jar',id});
+  if (!ticket) throw Error('unreachable');
+  const until = Date.now()+100_000;
+  for (;;) {
+    await new Promise(resolve=>setTimeout(resolve,160));
+    const result = await ask(client,{op:'poll',ticket,offset:0});
+    if (!result.pending) return {ticket,result};
+    if (Date.now()>until) throw Error('unreachable');
+    progress?.(result.received || 0);
+  }
+}
+
+export async function listReleases(client:Client) {
+  const {result} = await wait(client);
+  if (!Array.isArray(result.entries)) throw Error('invalid-response');
+  return result.entries.filter(x => Number.isSafeInteger(x.id) && x.id>0 &&
+    (x.channel==='dev' || x.channel==='main') && /^[0-9][a-zA-Z0-9.+-]{0,47}$/.test(x.version) &&
+    Number.isSafeInteger(x.size) && x.size>0 && x.size<=12*1024*1024 && /^sha256:[0-9a-f]{64}$/.test(x.digest));
+}
+
+export async function readJar(client:Client, asset:Offer, progress:(n:number)=>void) {
+  const bytes = new Uint8Array(asset.size);
+  const {ticket,result} = await wait(client,asset.id,n=>progress(Math.floor(35*n/asset.size)));
+  for (let offset=0; offset<asset.size;) {
+    const {chunk} = offset===0 ? result : await ask(client,{op:'poll',ticket,offset});
+    if (!chunk || chunk.length%2 || offset+chunk.length/2>asset.size || !/^[a-f0-9]+$/.test(chunk))
+      throw Error('bad-payload');
+    for (let i=0;i<chunk.length;i+=2) bytes[offset++] = parseInt(chunk.slice(i,i+2),16);
+    progress(35+Math.floor(30*offset/asset.size));
+  }
+  if (bytes[0]!==80 || bytes[1]!==75 || bytes[2]!==3 || bytes[3]!==4) throw Error('bad-payload');
+  return bytes;
+}

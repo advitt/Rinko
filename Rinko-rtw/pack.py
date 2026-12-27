@@ -26,9 +26,9 @@ with ZipFile(temporary, "w") as archive:
         entry.external_attr = 0o100644 << 16
         data = path if isinstance(path, bytes) else path.read_bytes()
         if name == "manifest.toml" and build.name == "dev":
-            data = data.replace(b'version = "0.1.0-alpha"', b'version = "0.2.17"')
+            data = data.replace(b'version = "0.1.0-alpha"', b'version = "0.2.18"')
         if name == "web/index.html":
-            data = data.replace(b'__RINKO_VERSION__', b'0.2.17' if build.name == "dev" else b'0.1.0-alpha')
+            data = data.replace(b'__RINKO_VERSION__', b'0.2.18' if build.name == "dev" else b'0.1.0-alpha')
             data = data.replace(b'__RINKO_CATALOG__', html.escape(json.dumps(catalog, separators=(",", ":"))).encode())
         archive.writestr(entry, data, compress_type=ZIP_DEFLATED)
 temporary.replace(artifact)

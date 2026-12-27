@@ -88,7 +88,7 @@ def panel_app(releases):
         'new Dictionary<string,Dictionary<string,string>> {\n' + ',\n'.join(versions) + '};\n'
         '    internal static Dictionary<string,string> Files { get { return Releases[Version]; } }\n'
         '}\n', encoding="utf-8")
-    compile_cs(build / "Rinko-Setup.exe", ["/define:PANEL", here / "PanelHost.cs",
+    compile_cs(build / "Rinko-Setup.exe", ["/define:PANEL", here / "PanelHost.cs", here / "RemoteJar.cs",
                here / "Window.cs", catalog, *resources.values()])
 
 
@@ -106,7 +106,7 @@ def build_catalog():
     base_name = "tungsten-bot-" + base_version + ".jar"
     base = Path(os.environ.get("RINKO_BYAKUSHIKI") or root / "tungsten-bot/build/libs" / base_name)
     common = {base_name: mod(base, "tungstenbot", base_version), api_name: mod(Path(api), "fabric-api", api_version)}
-    versions = [(current, root / "Rinko/build/libs" / ("rinko-" + current + ".jar"))]
+    versions = [(current, Path(os.environ.get("RINKO_RELEASE_JAR") or root / "Rinko/build/libs" / ("rinko-" + current + ".jar")))]
     for previous in ("0.2.83-hug.10", "0.2.83-hug.9", "0.2.83-hug.8", "0.2.83-hug.7"):
         previous_jar = root / "dist" / previous / ("rinko-" + previous + ".jar")
         if current != previous and previous_jar.is_file():

@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
 mod actions;
+#[cfg(feature = "dev")]
+mod releases;
 
 #[cfg(feature = "dev")]
 wit_bindgen::generate!({
@@ -37,6 +39,8 @@ struct State {
     panel_state: Option<serde_json::Value>,
     actions: actions::Actions,
     pending: Vec<Probe>,
+    #[cfg(feature = "dev")]
+    releases: releases::Feed,
 }
 
 struct CachedInbox {
@@ -100,6 +104,8 @@ struct Check {
     save_panel: Option<serde_json::Value>,
     #[cfg(feature = "dev")]
     open_installer: Option<InstallerRequest>,
+    #[cfg(feature = "dev")]
+    github: Option<releases::Operation>,
 }
 
 #[cfg(feature = "dev")]
@@ -219,6 +225,8 @@ impl exports::rintawa::engine::task_handler::Guest for Bridge {
             state.serve_inbox();
             state.serve_chat_views();
             state.actions.tick();
+            #[cfg(feature = "dev")]
+            state.releases.tick();
             if state.declaration.is_none() {
                 state.declaration = transport::declare_polled(POINT).ok();
             }
@@ -360,6 +368,11 @@ impl State {
 
     fn begin(&mut self, query: u64, payload: &[u8]) -> Result<(), &'static str> {
         let check: Check = serde_json::from_slice(payload).map_err(|_| "invalid-port")?;
+        #[cfg(feature = "dev")]
+        if let Some(op) = check.github {
+            reply(query, self.releases.handle(op));
+            return Ok(());
+        }
         if check.port == 0 {
             return Err("invalid-port");
         }

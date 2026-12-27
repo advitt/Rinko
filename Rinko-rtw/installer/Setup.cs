@@ -24,6 +24,11 @@ static partial class Setup {
     static string Digest(Stream file) {
         using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(file)).Replace("-","").ToLowerInvariant();
     }
+    internal static void VerifyRinko(string path,string version) {
+        var mod=ReadMod(path);
+        if (mod==null || mod.id!="rinko" || mod.version!=version)
+            throw new IOException("Проверь версию Rinko в выбранном релизе.");
+    }
     static Mod ReadMod(string path) {
         using (var jar = ZipFile.OpenRead(path)) {
             var entry = jar.GetEntry("fabric.mod.json");

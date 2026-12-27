@@ -10,6 +10,9 @@ using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Text.RegularExpressions;
+using System.Linq;
 using System.Windows;
 
 [DataContract] sealed class OpenWindow {
@@ -57,20 +60,30 @@ static class PanelHost {
 
     // A cold WPF start can exceed the extension query deadline. The listener
     // acknowledges work immediately. Status requests never schedule another window.
-    static System.Windows.Threading.DispatcherOperation launch;
+    static Task<int> launch;
     static string launchVersion;
+    static readonly string Bundled=Catalog.Version;
+    static readonly HashSet<string> Embedded=new HashSet<string>(Catalog.Releases.Keys);
     static int Request(Application app,OpenWindow request) {
-        if (!Catalog.Releases.ContainsKey(request.version)) return 422;
-        if (launch!=null && (launch.Status==System.Windows.Threading.DispatcherOperationStatus.Pending ||
-                            launch.Status==System.Windows.Threading.DispatcherOperationStatus.Executing))
+        if (!Regex.IsMatch(request.version,@"\A[0-9][a-zA-Z0-9.+-]{0,47}\z")) return 422;
+        if (launch!=null && !launch.IsCompleted)
             return launchVersion==request.version ? 202 : 409;
-        if (request.check_only) {
-            if (launch==null || launchVersion!=request.version ||
-                launch.Status!=System.Windows.Threading.DispatcherOperationStatus.Completed) return 503;
-            return (int)launch.Result;
-        }
+        if (request.check_only)
+            return launch==null || launchVersion!=request.version ? 503 : launch.Result;
         launchVersion=request.version;
-        launch=app.Dispatcher.BeginInvoke(new Func<int>(()=>Open(request)));
+        launch=Task.Run(()=>{
+            try {
+                // No URL or path from the caller. Only the official public feed can
+                // provide a new Rinko jar. Dependencies and the installer stay local.
+                RemoteJar jar=null;
+                if (!Embedded.Contains(request.version)) {
+                    int status=app.Dispatcher.Invoke(new Func<int>(()=>active==null ? 0 : Open(request)));
+                    if (status!=0) return status;
+                    jar=RemoteJar.Load(request.version);
+                }
+                return app.Dispatcher.Invoke(new Func<int>(()=>Open(request,jar)));
+            } catch (Exception) { return 503; }
+        });
         return 202;
     }
     static void Serve(Application app) {
@@ -143,13 +156,19 @@ static class PanelHost {
             return request;
         }
     }
-    static int Open(OpenWindow request) {
+    static int Open(OpenWindow request,RemoteJar remote=null) {
         if (stopping) return 503;
         if (active!=null) {
             if (Catalog.Version!=request.version) return 409;
             if (active.Shell.WindowState==WindowState.Minimized) active.Shell.WindowState=WindowState.Normal;
             active.Shell.Activate();
             return 200;
+        }
+        if (remote!=null) {
+            var deps=Catalog.Releases[Bundled].Where(kv=>!kv.Key.StartsWith("rinko-",StringComparison.Ordinal))
+                .ToDictionary(kv=>kv.Key,kv=>kv.Value);
+            deps.Add(remote.Name,remote.Digest);
+            Catalog.Releases[request.version]=deps;
         }
         Catalog.Version=request.version;
         var files=Catalog.Files;
@@ -158,17 +177,26 @@ static class PanelHost {
             Directory.CreateDirectory(dir);
             foreach (var file in files) {
                 string target=Path.Combine(dir,file.Key);
-                using (var input=typeof(PanelHost).Assembly.GetManifestResourceStream("jar."+file.Value))
+                using (var input=remote!=null && file.Key==remote.Name ? new MemoryStream(remote.Bytes,false)
+                        : typeof(PanelHost).Assembly.GetManifestResourceStream("jar."+file.Value))
                 using (var output=new FileStream(target,FileMode.CreateNew,FileAccess.Write)) input.CopyTo(output);
                 if (Setup.Digest(target)!=file.Value) throw new IOException("Повреждён мод");
             }
+            if (remote!=null) Setup.VerifyRinko(Path.Combine(dir,remote.Name),request.version);
             active=new Installer(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),dir,request.colors);
-            active.Shell.Closed+=delegate { active=null; Cleanup(dir,files.Keys); };
+            active.Shell.Closed+=delegate {
+                active=null;
+                if (!Embedded.Contains(request.version)) Catalog.Releases.Remove(request.version);
+                Catalog.Version=Bundled;
+                Cleanup(dir,files.Keys);
+            };
             active.Shell.Show();
             active.Shell.Activate();
             return 200;
         } catch (Exception) {
             active=null;
+            if (remote!=null) Catalog.Releases.Remove(request.version);
+            Catalog.Version=Bundled;
             Cleanup(dir,files.Keys);
             return 503;
         }

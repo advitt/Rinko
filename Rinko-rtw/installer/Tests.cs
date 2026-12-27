@@ -94,6 +94,9 @@ class Tests {
         var one = all.Single(i => i.Name == "Prism  /  Ринко");
         var mods = Path.Combine(one.Game,"mods");
         var jar = files.Keys.Single(f => f.StartsWith("rinko-"));
+        Setup.VerifyRinko(Path.Combine(source,jar),Catalog.Version);
+        Reject(() => Setup.VerifyRinko(Path.Combine(source,jar),"0.0.0"), "reject release with mismatched version");
+        Reject(() => Setup.VerifyRinko(Path.Combine(source,"wrong.jar"),Catalog.Version), "reject other mod with matching version");
         var old = Path.Combine(mods,"custom-name.jar");
         Check(all.Count == 4 && one.Loader == "0.20.1" && one.Minecraft == "1.21.1", "Prism, Modrinth, custom directory");
         foreach (var other in all.Where(i => i.Problem != null))

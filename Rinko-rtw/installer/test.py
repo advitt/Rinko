@@ -70,6 +70,8 @@ def check():
             for file in z.namelist():
                 if file.startswith('mods/') and file.endswith('.jar'):
                     z.extract(file, root / "kit")
+        with ZipFile(root/"kit/mods/wrong.jar","w") as wrong:
+            wrong.writestr("fabric.mod.json",json.dumps(dict(id="other",version=version)))
         prism = root / "PrismLauncher"
         prism.mkdir()
         (prism / "prismlauncher.cfg").write_text("InstanceDir=custom")
@@ -88,7 +90,7 @@ def check():
             mod.writestr("fabric.mod.json",'{"id":"another_mod","version":"1.0","description":"a\nb"}')
         launchers(root / "test")
         tests = root / "InstallerTests.exe"
-        compile_cs(tests, [here / "Tests.cs", here / "Window.cs", here / "PanelHost.cs",
+        compile_cs(tests, [here / "Tests.cs", here / "Window.cs", here / "PanelHost.cs", here / "RemoteJar.cs",
                            source / "embedded" / "Catalog.cs"], gui=False)
         subprocess.run([tests,root,*sys.argv[1:]], check=True)
         verify_exports(root / "test", kit)
