@@ -160,7 +160,60 @@
           </Canvas></Viewbox>
           <StackPanel Margin="12,0,0,0">
             <StackPanel Orientation="Horizontal">
-              <TextBlock Text="Rinko" FontSize="27" FontWeight="Bold"/>
+              <!-- rinko-03-spark.svg, kept at the size of the original title. -->
+              <Grid Width="74" Height="36">
+                <Viewbox x:Name="Wordmark" Width="74" Height="22" AutomationProperties.Name="Rinko">
+                  <Canvas Width="502" Height="150">
+                    <Canvas RenderTransform="1,0,-0.046,1,10.21,0">
+                      <Path Fill="{DynamicResource Text}" Data="F0 M0 117V37C0 22 10 16 20 14Q36 11 56 11C93 11 111 27 111 54C111 70 102 81 89 87L104 106C117 123 106 139 89 139C82 139 77 136 71 129L51 101Q50 99 48 99H41Q39 99 39 101V117C39 131 31 138 19 138C7 138 0 130 0 117Z M39 66Q39 70 43 70H56C68 70 73 63 73 55C73 46 67 40 54 40Q47 40 43 40.7Q39 41.4 39 45Z">
+                        <Path.RenderTransform>
+                          <TransformGroup>
+                            <RotateTransform Angle="-6" CenterX="55" CenterY="75"/>
+                            <TranslateTransform X="0" Y="0"/>
+                          </TransformGroup>
+                        </Path.RenderTransform>
+                      </Path>
+                      <Path Fill="{DynamicResource Text}" Data="F0 M120 70C120 57 129 50 139 50C151 50 158 57 158 70V118C158 131 151 138 139 138C129 138 120 131 120 118Z">
+                        <Path.RenderTransform>
+                          <TransformGroup>
+                            <RotateTransform Angle="5" CenterX="139" CenterY="93"/>
+                            <TranslateTransform X="5" Y="3"/>
+                          </TransformGroup>
+                        </Path.RenderTransform>
+                      </Path>
+                      <Path Fill="{DynamicResource Text}" Data="F0 M166 110V58C166 49 173 41 184 41Q197 41 201 54C207 45 219 39 232 39C256 39 266 55 266 78V111C266 123 258 130 247 130Q229 130 229 111V86Q229 70 216 70Q203 70 203 86V111Q203 130 185 130Q166 130 166 110Z">
+                        <Path.RenderTransform>
+                          <TransformGroup>
+                            <RotateTransform Angle="-2" CenterX="216" CenterY="84"/>
+                            <TranslateTransform X="6" Y="3"/>
+                          </TransformGroup>
+                        </Path.RenderTransform>
+                      </Path>
+                      <Path Fill="{DynamicResource Text}" Data="F0 M274 120V36C274 23 282 16 293 16C305 16 312 23 312 36V72Q312 76 315 73L334 54C346 42 359 45 365 53C371 61 369 71 360 79L344.4 92Q342 94 344.4 96.2L363 113C373 122 370 133 364 139C357 146 345 147 335 136L315 114.2Q312 111 312 115V120Q312 140 293 140Q274 140 274 120Z">
+                        <Path.RenderTransform>
+                          <TransformGroup>
+                            <RotateTransform Angle="4" CenterX="317" CenterY="80"/>
+                            <TranslateTransform X="11" Y="-1"/>
+                          </TransformGroup>
+                        </Path.RenderTransform>
+                      </Path>
+                      <Path Fill="{DynamicResource Text}" Data="F0 M426 138C394 138 374 119 374 89C374 61 394 42 426 42C458 42 478 61 478 89C478 119 458 138 426 138Z M422 66Q426 58 430 66L435 77Q436 80 440 81L451 86Q458 90 451 94L440 99Q436 100 435 103L430 114Q426 122 422 114L417 103Q416 100 412 99L401 94Q394 90 401 86L412 81Q416 80 417 77Z">
+                        <Path.RenderTransform>
+                          <TransformGroup>
+                            <RotateTransform Angle="-9" CenterX="426" CenterY="90"/>
+                            <TranslateTransform X="13" Y="0"/>
+                          </TransformGroup>
+                        </Path.RenderTransform>
+                      </Path>
+                    </Canvas>
+                    <Canvas RenderTransform="1.0526,0,0,1.0526,156,24">
+                      <Path Fill="#4103CA" Data="M-19 -6.7Q-19 -10 -15.9 -11.6L-3.3 -18Q0 -19.7 3.3 -18L15.9 -11.6Q19 -10 19 -6.7V7.2Q19 10.5 15.9 12.1L3.3 18.5Q0 20.2 -3.3 18.5L-15.9 12.1Q-19 10.5 -19 7.2Z"/>
+                      <Path Fill="#7444FC" Data="M-19 -6.7L-18.6 -8.7L0 0V19.35Q-1.65 19.35 -3.3 18.5L-15.9 12.1Q-19 10.5 -19 7.2Z"/>
+                      <Path Fill="#AA8BFF" Data="M-18.57 -8.75 Q-18 -10.55 -15.9 -11.6L-3.3 -18Q0 -19.7 3.3 -18L15.9 -11.6Q18 -10.55 18.57 -8.75L0 0.9Z"/>
+                    </Canvas>
+                  </Canvas>
+                </Viewbox>
+              </Grid>
               <TextBlock x:Name="Version" Foreground="{DynamicResource Muted}" FontSize="13" Margin="10,13,0,0"/>
             </StackPanel>
             <TextBlock Text="Minecraft 1.21.1   ·   Fabric   ·   Java 21" Style="{StaticResource Note}"/>

@@ -150,6 +150,17 @@ async function test(page) {
   const value = id => page.inputValue('#'+id);
   const label = id => page.textContent('#'+id);
   await idle();
+  async function checkWordmark() {
+    const title = page.getByRole('heading',{name:'Rinko',exact:true,level:1});
+    const wordmark = title.locator('.wordmark');
+    const bounds = await wordmark.boundingBox();
+    assert.ok(bounds && bounds.width <= 71 && bounds.height <= 21 && bounds.height >= 16);
+    assert.equal(await wordmark.locator('#Letters path').count(),5);
+    assert.equal(await wordmark.locator('#Cube path').count(),3);
+    assert.ok(await wordmark.evaluate(el=>getComputedStyle(el.querySelector('#R')).fill===getComputedStyle(el).color));
+    assert.ok(await page.isVisible('header > .block'));
+  }
+  await checkWordmark();
   assert.equal(await page.evaluate(() => mock.requests), 0);
   assert.equal(await value('conversation'), 'a');
   assert.equal(await page.locator('#conversation option').count(), 3);
@@ -161,6 +172,7 @@ async function test(page) {
   await page.screenshot({path:'build/dev/permission.png',fullPage:true});
   await page.evaluate(()=>window.setTheme('light'));
   await page.setViewportSize({width:350,height:690});
+  await checkWordmark();
   await page.screenshot({path:'build/dev/access10.png',fullPage:true});
   await page.evaluate(()=>window.setTheme('dark'));
   await page.setViewportSize({width:520,height:430});

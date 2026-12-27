@@ -178,6 +178,8 @@ class Tests {
                 Check(Math.Abs(middle.X-button.ActualWidth/2)<.51 &&
                       Math.Abs(middle.Y-button.ActualHeight/2)<.51,"centered icon "+id);
             }
+            var mark=(System.Windows.Controls.Viewbox)grid.FindName("Wordmark");
+            Check(mark.IsVisible && mark.ActualWidth==74 && mark.ActualHeight==22,"compact Rinko wordmark");
             var browse=(System.Windows.Controls.Button)grid.FindName("Browse");
             var shape=(System.Windows.Controls.Border)browse.Template.FindName("Shape",browse);
             Check(shape.CornerRadius.TopLeft<=browse.ActualHeight/2,"compact folder button radius");

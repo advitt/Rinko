@@ -24,7 +24,9 @@ main { max-width: 580px; margin:auto; padding:clamp(12px,4vw,24px); }
 header,.install-head,#world-info,button,#operations li,#connection-detail p { display:flex; align-items:center; gap:10px; }
 header { gap:13px; margin:0 1px 18px; }
 .block { width:46px; flex:none; }
-h1 { font-size:clamp(1.16rem,5.9vw,1.48rem); line-height:1.2; letter-spacing:-.045em; }
+h1 { display:flex; align-items:center; font-size:clamp(1.16rem,5.9vw,1.48rem); height:1.2em; }
+.wordmark { display:block; height:1em; width:auto; }
+.wordmark #Letters path { fill:currentColor; }
 .build { display:block; margin-top:14px; font-size:.82rem; }
 h2 { font-size:1.19rem; line-height:1.25; letter-spacing:-.026em; }
 #status,.hint,small,.muted,#download-notice,#world-info,.guide { color:var(--muted); font-size:.91rem; }
