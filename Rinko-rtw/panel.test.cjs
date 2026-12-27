@@ -26,6 +26,7 @@ function host() {
       if (method === 'ui.asset-download-status') return {status: mock.cancelDownload ? 'idle':'ready'};
       if (method !== 'ui.request-permissions') throw Error(method);
       if (args.httpOrigins?.[0]==='https://api.github.com') {
+        mock.origins=args.httpOrigins;
         mock.canFetch=true;
         setTimeout(()=>mock.changed(),20);
         return;
@@ -115,7 +116,7 @@ async function test(page) {
   assert.doesNotMatch(js, /payload-|dataset\.versions/);
   const files={};
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.20')],
+    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.21')],
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
       function testConnect(onTheme) {
@@ -307,6 +308,8 @@ async function test(page) {
   await page.click('#check-releases');
   await page.waitForFunction(()=>document.querySelector('#release').options.length===5);
   assert.equal(await value('release'),'0.2.83-hug.16');
+  assert.deepEqual(await page.evaluate(()=>mock.origins),
+    ['https://api.github.com','https://github.com','https://release-assets.githubusercontent.com']);
   assert.equal(await page.evaluate(()=>mock.installerRequests.length),0);
   await page.click('#open-installer');
   await page.waitForFunction(()=>mock.installerRequests.length >= 3 && !document.querySelector('#open-installer').disabled);

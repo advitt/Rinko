@@ -54,6 +54,8 @@ sealed class RemoteJar {
     public static RemoteJar Load(string version) {
         // The standalone .NET Framework compiler otherwise defaults to legacy TLS.
         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+        if (!Regex.IsMatch(version??"",@"\A[0-9][A-Za-z0-9.+-]{0,47}\z"))
+            throw new IOException("Проверьте версию Rinko.");
         var name="rinko-"+version+".jar";
         using (var data=new MemoryStream(Get(Api+"?per_page=50",1024*1024,false,false))) {
             var rows=(Release[])new DataContractJsonSerializer(typeof(Release[])).ReadObject(data);
@@ -64,7 +66,8 @@ sealed class RemoteJar {
                 foreach (var file in row.assets) {
                     if (file.name!=name || file.state!="uploaded" || file.id<=0 || file.size<1 || file.size>Max ||
                         !Regex.IsMatch(file.digest??"",@"\Asha256:[a-f0-9]{64}\z")) continue;
-                    var bytes=Get(Api+"/assets/"+file.id,file.size,true,true);
+                    var url="https://github.com/advitt/Rinko/releases/download/"+row.tag_name+"/"+name;
+                    var bytes=Get(url,file.size,true,true);
                     if (file.size!=bytes.Length) throw new IOException("Размер JAR не совпадает");
                     // PanelHost checks SHA-256 and fabric.mod.json before showing the window.
                     return new RemoteJar {Name=name,Digest=file.digest.Substring(7),Bytes=bytes};

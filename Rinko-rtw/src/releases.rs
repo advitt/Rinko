@@ -33,6 +33,8 @@ struct Asset {
 }
 #[derive(Serialize)]
 struct Offer {
+    #[serde(skip)]
+    download_url: String,
     version: String,
     channel: &'static str,
     id: u64,
@@ -91,7 +93,14 @@ fn offers(data: &[u8]) -> Result<Vec<Offer>> {
             {
                 continue;
             }
+            // Use the public release link for the bytes, not a second API request.
+            // Only the validated tag and exact asset name enter the URL.
+            let download_url = format!(
+                "https://github.com/advitt/Rinko/releases/download/{}/{}",
+                row.tag_name, name
+            );
             list.push(Offer {
+                download_url,
                 version: tag.into(),
                 channel,
                 id: asset.id,
@@ -126,16 +135,10 @@ impl Feed {
         }
     }
     fn get(&mut self, url: String) -> Result<()> {
-        let mut headers = vec![http::Header {
+        let headers = vec![http::Header {
             name: "user-agent".into(),
             value: "Rinko-RTW".into(),
         }];
-        if self.size.is_some() && !self.redirected {
-            headers.push(http::Header {
-                name: "accept".into(),
-                value: "application/octet-stream".into(),
-            });
-        }
         let req = http::Request {
             method: "GET".into(),
             url,
@@ -155,7 +158,7 @@ impl Feed {
                     .iter()
                     .find(|o| o.id == id)
                     .ok_or("refresh-releases")?;
-                (format!("{API}/assets/{id}"), Some(entry.size))
+                (entry.download_url.clone(), Some(entry.size))
             }
             Operation::Poll { ticket, offset } => {
                 if ticket != self.ticket || ticket == 0 {
@@ -281,6 +284,15 @@ mod tests {
         assert_eq!(rows[0].channel, "dev");
         assert_eq!(rows[1].version, "0.3.0");
         assert_eq!(rows[1].channel, "main");
+        assert_eq!(
+            rows[0].download_url,
+            "https://github.com/advitt/Rinko/releases/download/v0.2.83-hug.12/rinko-0.2.83-hug.12.jar"
+        );
+        assert_eq!(
+            rows[1].download_url,
+            "https://github.com/advitt/Rinko/releases/download/0.3.0/rinko-0.3.0.jar"
+        );
+        assert!(json!(rows[0]).get("download_url").is_none());
     }
 
     #[test]

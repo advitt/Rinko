@@ -7,7 +7,7 @@ export type Offer = {
 type Reply = {
   ticket?: number; pending?: boolean; chunk?: string; entries?: Offer[]; received?: number; error?: string;
 };
-export const origins = ['https://api.github.com', 'https://release-assets.githubusercontent.com'];
+export const origins = ['https://api.github.com', 'https://github.com', 'https://release-assets.githubusercontent.com'];
 
 async function ask(client: Client, github: Record<string, unknown>) {
   const result = await minecraftRequest<Reply>(client, {port:0, github});

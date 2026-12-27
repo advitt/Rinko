@@ -18,9 +18,9 @@ with ZipFile(temporary, "w") as archive:
         entry.external_attr = 0o100644 << 16
         data = path.read_bytes()
         if name == "manifest.toml" and build.name == "dev":
-            data = data.replace(b'version = "0.1.0-alpha"', b'version = "0.2.20"')
+            data = data.replace(b'version = "0.1.0-alpha"', b'version = "0.2.21"')
         if name == "web/index.html":
-            data = data.replace(b'__RINKO_VERSION__', b'0.2.20' if build.name == "dev" else b'0.1.0-alpha')
+            data = data.replace(b'__RINKO_VERSION__', b'0.2.21' if build.name == "dev" else b'0.1.0-alpha')
         archive.writestr(entry, data, compress_type=ZIP_DEFLATED)
 temporary.replace(artifact)
 # Retain the internal package path for existing templates and scripts.
