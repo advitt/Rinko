@@ -2,10 +2,7 @@ import { listReleases, origins, readJar, type Offer } from './releases';
 import { minecraftRequest } from './minecraft-client';
 import { encodeBytes, type Client, type AssetRef } from '@rintawa/bridge';
 
-type Payload = { remote?: Offer; name: string; size: number; digest: string; parts: string[] };
-type Release = { channel?: Offer['channel']; minecraft: string; version: string; jar: Payload };
-
-// The shell owns the file save. Pass only resolved colors to the offline installer.
+// The shell owns the file save. Pass only resolved colors to the Windows installer.
 function colors(): string {
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return '';
@@ -21,31 +18,22 @@ function colors(): string {
   return 'R1|' + (root.style.colorScheme === 'dark' ? 'D' : 'L') + values.map(v => '|' + v.slice(1)).join('');
 }
 
-async function prepare(client: Client, file: Payload, progress: (n: number) => void) {
+async function prepare(client: Client, file: Offer, progress: (n: number) => void) {
   const handle = await client.request('asset-store.begin-upload', {
     name: null, mediaType: 'application/octet-stream', expectedSize: String(file.size),
   });
   let finished = false;
-  let written = 0;
   try {
-    const data = file.remote ? await readJar(client,file.remote,progress) : new Uint8Array(file.size);
-    if (file.remote) written=data.length;
-    for (const key of file.parts) {
-      if (!/^[a-f0-9]{64}$/.test(key)) throw Error('bad-payload');
-      const url = './payload-' + key + '.js';
-      const chunk = atob((await import(url)).default);
-      for (let i=0; i<chunk.length; i++) data[written++] = chunk.charCodeAt(i);
-    }
-    if (written!==file.size) throw Error('bad-payload');
+    const data = await readJar(client, file, progress);
+    if (data.length !== file.size) throw Error('bad-payload');
     for (let i=0; i<data.length; i+=32768) {
       const bytes=data.subarray(i,i+32768);
       await client.request('asset-store.append-upload', { handle, bytes: encodeBytes(bytes) });
-      const start = file.remote ? 65 : 0;
-      progress(start+Math.floor((i+bytes.length)*(100-start)/file.size));
+      progress(65 + Math.floor((i + bytes.length) * 35 / file.size));
     }
     const reference = await client.request('asset-store.finish-upload', { handle }) as AssetRef;
     finished = true;
-    if (reference.digest !== file.digest || Number(reference.size) !== file.size || written !== file.size)
+    if (reference.digest !== file.digest || Number(reference.size) !== file.size)
       throw Error('bad-payload');
     return reference;
   } finally {
@@ -64,64 +52,53 @@ export function setupDownloads(client: Client) {
   const label = document.getElementById('download-notice')!;
   const meter = document.getElementById('download-progress') as HTMLProgressElement;
   const more = document.getElementById('show-install') as HTMLButtonElement;
-  const bundled: Release[] = JSON.parse(panel.dataset.versions || '[]');
   const check = document.getElementById('check-releases') as HTMLButtonElement;
   const message = document.getElementById('release-note')!;
-  let versions = bundled, checking = false, pendingAccess = 0, selected = false;
-  if (!versions.length) return;
+  let versions: Offer[] = [];
+  let checking = false, pendingAccess = 0;
   let permissionPending: { version: string; until: number } | undefined;
   let working = false, expanded = false, found = false;
   const prepared = new Map<string,AssetRef>();
   function render(entries: Offer[]) {
     const prior = picker.value;
-    const online: Release[] = entries.map(offer => {
-      const local = bundled.find(v=>v.version===offer.version);
-      // Avoid a second API call when the bundle already has this exact release.
-      if (local && local.jar.digest===offer.digest && local.jar.size===offer.size)
-        return {...local, channel:offer.channel};
-      return {
-        version:offer.version, channel:offer.channel, minecraft:bundled[0].minecraft,
-        jar:{remote:offer, name:'rinko-'+offer.version+'.jar', parts:[], size:offer.size, digest:offer.digest},
-      };
-    });
-    const rows = [...online,...bundled.filter(v=>!online.some(x=>x.version===v.version))];
-    versions = rows;
+    versions = entries;
     picker.replaceChildren();
-    for (const [i,v] of rows.entries()) {
-      const channel = v.channel;
-      const source = channel ? '  ·  '+channel : online.length ? '  ·  Встроена' : i===0 ? '  ·  Новая' : '';
-      picker.add(new Option(v.minecraft+'  ·  '+v.version.replace(/^0\.2\.83-/, '')+source,v.version));
+    for (const offer of entries) {
+      const version = offer.version.replace(/^0\.2\.83-/, '');
+      picker.add(new Option('1.21.1  ·  ' + version + '  ·  ' + offer.channel, offer.version));
     }
-    if (selected && rows.some(v=>v.version===prior)) picker.value = prior;
+    if (entries.some(v => v.version === prior)) picker.value = prior;
     sizes();
   }
   async function refresh(manual: boolean, retry = false) {
     if (working || checking) return;
     checking = true;
-    check.disabled = true;
+    permissionPending = undefined;
+    lock(false);
     check.setAttribute('aria-busy','true');
-    if (manual) message.textContent = 'Проверяю релизы…';
+    message.textContent = 'Проверяю релизы…';
     try {
       const entries = await listReleases(client);
-      if (!working && !permissionPending) render(entries);
-      message.textContent = manual && !entries.length ? 'В GitHub пока нет совместимых JAR.' : '';
+      render(entries);
+      message.textContent = entries.length ? '' : 'На GitHub пока нет совместимых версий Rinko.';
     } catch (error) {
+      render([]);
       const code = error instanceof Error ? error.message : '';
-      if (code==='permission-required' && manual && !retry) {
-        pendingAccess = Date.now()+60000;
-        message.textContent = 'Разрешите доступ к GitHub для проверки версий.';
-        await client.request('ui.request-permissions',{
-          componentId:'backend',runtime:['http-request'],httpOrigins:origins,secretRead:[],
-        }).catch(()=>{ message.textContent='Нет доступа к GitHub.'; });
-      } else if (manual || code!=='permission-required') {
-        // Restore the embedded JARs if connectivity was lost after an earlier refresh.
-        if (!working && !permissionPending && versions.some(v=>v.channel)) render([]);
-        message.textContent = code==='release-limit' ? 'Лимит GitHub. Повторите проверку позже.'
-          : 'GitHub недоступен. Можно выбрать встроенную версию.';
+      if (code === 'permission-required') {
+        message.textContent = 'Нажмите «GitHub» и разрешите доступ к релизам.';
+        if (manual && !retry) {
+          pendingAccess = Date.now() + 60000;
+          await client.request('ui.request-permissions',{
+            componentId:'backend',runtime:['http-request'],httpOrigins:origins,secretRead:[],
+          }).catch(() => { pendingAccess = 0; message.textContent = 'Нет доступа к GitHub. Повторите запрос.'; });
+        }
+      } else {
+        message.textContent = code === 'release-limit' ? 'Лимит GitHub. Повторите проверку позже.'
+          : 'GitHub недоступен. Проверьте подключение и нажмите «GitHub».';
       }
     } finally {
       checking = false;
-      check.disabled = working;
+      lock(false);
       check.removeAttribute('aria-busy');
     }
   }
@@ -137,12 +114,11 @@ export function setupDownloads(client: Client) {
     note.dataset.state = '';
     note.textContent = '';
     const release = versions[picker.selectedIndex];
-    const size = (file: Payload) => (file.size / 1048576).toFixed(1).replace('.', ',') + ' МБ';
-    document.getElementById('jar-size')!.textContent = 'JAR · ' + size(release.jar);
+    document.getElementById('jar-size')!.textContent = release
+      ? 'JAR · ' + (release.size / 1048576).toFixed(1).replace('.', ',') + ' МБ' : '';
     label.textContent = '';
   }
-  picker.onchange = () => { selected = true; sizes(); };
-  render([]);
+  picker.onchange = sizes;
   void refresh(false);
 
   function show(detected: boolean, running: boolean) {
@@ -156,12 +132,13 @@ export function setupDownloads(client: Client) {
 
   function lock(value: boolean) {
     check.disabled = value || checking;
-    open.disabled = picker.disabled = jar.disabled = more.disabled = working = value;
+    more.disabled = working = value;
+    open.disabled = picker.disabled = jar.disabled = value || checking || !versions.length;
   }
 
   async function launch(mayRequest: boolean) {
-    if (working || picker.selectedIndex < 0) return;
-    const {version,jar:payload} = versions[picker.selectedIndex];
+    if (working || checking || picker.selectedIndex < 0) return;
+    const {version} = versions[picker.selectedIndex];
     permissionPending = undefined;
     lock(true);
     note.dataset.state = '';
@@ -174,7 +151,7 @@ export function setupDownloads(client: Client) {
           port:18765, open_installer:{version, colors:palette, check_only},
         });
       let result = await request(false);
-      const deadline = Date.now() + (payload.remote ? 65000 : 15000);
+      const deadline = Date.now() + 65000;
       while (result.opening && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 250));
         result = await request(true);
@@ -219,15 +196,15 @@ export function setupDownloads(client: Client) {
   open.onclick = () => void launch(true);
 
   async function download() {
-    if (working) return;
-    const file = versions[picker.selectedIndex]?.jar;
+    if (working || checking) return;
+    const file = versions[picker.selectedIndex];
     if (!file) return;
     permissionPending = undefined;
     note.textContent = '';
     note.dataset.state = '';
     lock(true);
     label.dataset.state = '';
-    label.textContent = file.remote ? 'Загрузка из GitHub…' : 'Подготовка файла…';
+    label.textContent = 'Загрузка из GitHub…';
     meter.hidden = false;
     meter.value = 0;
     try {
@@ -236,7 +213,7 @@ export function setupDownloads(client: Client) {
       prepared.set(key,reference);
       meter.hidden = true;
       label.textContent = 'Подтвердите сохранение файла в Ринтаве.';
-      await client.request('ui.asset-download', {reference, name: file.name});
+      await client.request('ui.asset-download', {reference, name: 'rinko-' + file.version + '.jar'});
       for (;;) {
         const {status} = await client.request('ui.asset-download-status') as {status: string};
         if (status === 'pending') {
@@ -254,7 +231,7 @@ export function setupDownloads(client: Client) {
       }
     } catch (error) {
       label.dataset.state = 'error';
-      if (file.remote && error instanceof Error && error.message==='permission-required') {
+      if (error instanceof Error && error.message==='permission-required') {
         label.textContent = 'Разрешите загрузку из GitHub и повторите скачивание.';
         await client.request('ui.request-permissions',{
           componentId:'backend',runtime:['http-request'],httpOrigins:origins,secretRead:[],
@@ -270,11 +247,13 @@ export function setupDownloads(client: Client) {
         return;
       }
       const reason = error instanceof Error ? error.message : '';
-      if (reason === 'bad-payload' || reason === 'invalid-response')
+      if (reason === 'unreachable')
+        label.textContent = 'GitHub недоступен. Проверьте подключение и повторите скачивание.';
+      else if (reason === 'bad-payload' || reason === 'invalid-response')
         label.textContent = 'Файл не прошёл проверку. Обновите список версий.';
       else if (reason === 'release-limit')
         label.textContent = 'Лимит GitHub. Повторите скачивание позже.';
-      else if (file.remote)
+      else if (!prepared.has(file.digest))
         label.textContent = 'Не удалось получить JAR. Обновите список версий и повторите скачивание.';
       else label.textContent = 'Не удалось сохранить файл. Проверьте разрешения панели и повторите скачивание.';
     } finally {

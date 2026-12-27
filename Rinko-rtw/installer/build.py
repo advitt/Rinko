@@ -1,5 +1,4 @@
-"""Package Rinko JARs for the panel. Build the Windows installers separately."""
-import base64
+"""Build the Windows installers and standalone Fabric bundle."""
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -99,23 +98,6 @@ def release_files():
     # Earlier releases require the retired Fabric ID and cannot use this base.
     current_jar = Path(os.environ.get("RINKO_RELEASE_JAR") or root / "Rinko/build/libs" / ("rinko-" + current + ".jar"))
     return conf, [(current, current_jar)]
-
-
-def build_catalog():
-    """The RTW contains only Rinko JARs, never the base, API or Windows binaries."""
-    conf, versions = release_files()
-    catalog, modules = [], {}
-    for version, path in versions:
-        data = mod(path, "rinko", version)
-        parts = []
-        for start in range(0, len(data), 384 * 1024):
-            chunk = data[start:start + 384 * 1024]
-            key = sha256(chunk).hexdigest()
-            parts.append(key)
-            modules["web/payload-" + key + ".js"] = b'export default "' + base64.b64encode(chunk) + b'";'
-        jar = dict(name=path.name, size=len(data), digest="sha256:" + sha256(data).hexdigest(), parts=parts)
-        catalog.append(dict(version=version, minecraft=conf["minecraft_version"], jar=jar))
-    return catalog, modules
 
 
 def build_windows():

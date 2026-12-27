@@ -49,17 +49,24 @@ function host() {
         if (op.op==='list') return reply(mock.disconnected ? {error:'unreachable'} : {ticket:1});
         if (op.op==='jar') {
           mock.remoteId=op.id;
+          mock.jarAttempts=(mock.jarAttempts||0)+1;
+          if (mock.dropOnce) { mock.dropOnce=false; return reply({error:'unreachable'}); }
           if (mock.limited) return reply({error:'release-limit'});
           return reply({ticket:2});
         }
-        if (op.ticket===2) return reply({chunk:mock.corrupt?'504b030405':'504b030401'});
-        const hash = await crypto.subtle.digest('SHA-256',new Uint8Array([80,75,3,4,1]));
-        const digest='sha256:'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
-        return reply({entries:[{id:1,version:'0.3.0',channel:'main',size:5,digest},
-          {id:2,version:'0.2.83-hug.16',channel:'dev',size:5,digest},
-          {id:4,version:'0.2.83-hug.14',channel:'dev',size:3,
-            digest:JSON.parse(document.querySelector('#install').dataset.versions)[2].jar.digest},
-          {id:3,version:'invalid/name',channel:'dev',size:5,digest}]});
+        if (op.ticket===2) return reply({chunk:mock.corrupt?'504b0304ff':'504b03040'+mock.remoteId});
+        const digestFor = async id => {
+          const hash = await crypto.subtle.digest('SHA-256',new Uint8Array([80,75,3,4,id]));
+          return 'sha256:'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+        };
+        if (mock.empty) return reply({entries:[]});
+        return reply({entries:[
+          {id:2,version:'0.2.83-hug.16',channel:'dev',size:5,digest:await digestFor(2)},
+          {id:1,version:'0.3.0',channel:'main',size:5,digest:await digestFor(1)},
+          {id:5,version:'0.2.83-hug.15',channel:'dev',size:5,digest:await digestFor(5)},
+          {id:4,version:'0.2.83-hug.14',channel:'dev',size:5,digest:await digestFor(4)},
+          {id:6,version:'0.2.83-hug.12',channel:'dev',size:5,digest:await digestFor(6)},
+          {id:3,version:'invalid/name',channel:'dev',size:5,digest:await digestFor(3)}]});
       }
       if (arg.open_installer) {
         mock.installerRequests.push(arg);
@@ -105,16 +112,10 @@ async function test(page) {
   const read = path => readFileSync(path, 'utf8');
   const js = read('build/dev/main.js');
   assert.match(js, /await connectPanel\(/);
+  assert.doesNotMatch(js, /payload-|dataset\.versions/);
   const files={};
-  const file = (name,bytes) => {
-    const key=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
-    files['/payload-'+key+'.js']=['text/javascript','export default "'+bytes.toString('base64')+'";'];
-    return {name,size:bytes.length,parts:[key],digest:'sha256:'+key};
-  };
-  const catalog = [16,15,14,13,12].map(n=>({version:'0.2.83-hug.'+n,minecraft:'1.21.1',
-    jar:file('test'+n+'.jar',Buffer.from('jar'))}));
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.19').replace('__RINKO_CATALOG__', JSON.stringify(catalog).replaceAll('"','&quot;'))],
+    '/': ['text/html', read('package/web/index.html').replace('__RINKO_VERSION__','0.2.20')],
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
       function testConnect(onTheme) {
@@ -295,12 +296,17 @@ async function test(page) {
   await page.evaluate(()=>{mock.brokenStop=false;});
   await click('toggle');
   assert.equal(await label('status'),'Готово к подключению');
-  // Show the offline installer without a running world. A late world and
+  // Show installation options without a running world. A late world and
   // a later bot spawn must not require a button click, or start an AI run.
   const sent = await page.evaluate(() => { mock.online=false; return mock.sent.length; });
   await click('refresh');
   assert.ok(await page.isVisible('#install'));
-  assert.equal(await page.locator('#release option').count(),5);
+  assert.equal(await page.locator('#release option').count(),0);
+  assert.match(await label('release-note'),/разрешите доступ/);
+  for (const id of ['release', 'open-installer','download-jar']) assert.ok(await page.isDisabled('#'+id));
+  await page.click('#check-releases');
+  await page.waitForFunction(()=>document.querySelector('#release').options.length===5);
+  assert.equal(await value('release'),'0.2.83-hug.16');
   assert.equal(await page.evaluate(()=>mock.installerRequests.length),0);
   await page.click('#open-installer');
   await page.waitForFunction(()=>mock.installerRequests.length >= 3 && !document.querySelector('#open-installer').disabled);
@@ -330,7 +336,7 @@ async function test(page) {
   assert.ok(await page.isEnabled('#download-jar'));
   await page.click('#download-jar');
   await page.waitForFunction(() => !document.querySelector('#download-jar').disabled);
-  assert.equal(await page.evaluate(() => mock.download),'test12.jar');
+  assert.equal(await page.evaluate(() => mock.download),'rinko-0.2.83-hug.12.jar');
   assert.match(await label('download-notice'),/отменено/);
   await page.selectOption('#release','0.2.83-hug.15');
   await page.evaluate(()=>{mock.installerOffline=false;mock.cancelDownload=false;window.setTheme('dark');});
@@ -339,41 +345,52 @@ async function test(page) {
   assert.match(await page.evaluate(()=>mock.installerRequests.at(-1).open_installer.colors),/^R1\|D\|151222\|211b35/);
   await page.click('#download-jar');
   await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
-  assert.equal(await page.evaluate(()=>mock.download),'test15.jar');
+  assert.equal(await page.evaluate(()=>mock.download),'rinko-0.2.83-hug.15.jar');
   assert.match(await label('download-notice'),/Замените .*mods/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.click('#check-releases');
-  await page.waitForFunction(()=>document.querySelector('#release').textContent.includes('main'));
+  await page.waitForFunction(()=>!document.querySelector('#check-releases').disabled);
+  assert.match(await label('release'),/main/);
   assert.equal(await value('release'),'0.2.83-hug.15');
-  assert.equal(await page.locator('#release option').count(),6);
+  assert.equal(await page.locator('#release option').count(),5);
   assert.match(await label('release'),/dev/);
   await page.selectOption('#release','0.2.83-hug.14');
   await page.click('#download-jar');
   await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
-  assert.equal(await page.evaluate(()=>mock.download),'test14.jar');
-  assert.equal(await page.evaluate(()=>mock.remoteId),undefined);
+  assert.equal(await page.evaluate(()=>mock.download),'rinko-0.2.83-hug.14.jar');
+  assert.equal(await page.evaluate(()=>mock.remoteId),4);
   await page.selectOption('#release','0.3.0');
   assert.equal(await page.locator('#download-kit').count(),0);
-  await page.evaluate(()=>{mock.limited=true;});
+  await page.evaluate(()=>{mock.limited=true;mock.jarAttempts=0;});
   await page.click('#download-jar');
   await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
   assert.match(await label('download-notice'),/Лимит GitHub\. Повторите/);
+  assert.equal(await page.evaluate(()=>mock.jarAttempts),1);
   await page.evaluate(()=>{mock.limited=false;});
   await page.evaluate(()=>{mock.corrupt=true;mock.download='';});
   await page.click('#download-jar');
   await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
   assert.equal(await page.evaluate(()=>mock.download),'');
   assert.match(await label('download-notice'),/проверку/);
-  await page.evaluate(()=>{mock.corrupt=false;});
+  await page.evaluate(()=>{mock.corrupt=false;mock.dropOnce=true;mock.jarAttempts=0;});
   await page.click('#download-jar');
   await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
   assert.equal(await page.evaluate(()=>mock.download),'rinko-0.3.0.jar');
+  assert.equal(await page.evaluate(()=>mock.jarAttempts),2);
   await page.evaluate(()=>{mock.disconnected=true;});
   await page.click('#check-releases');
   await page.waitForFunction(()=>document.querySelector('#release-note').textContent.includes('недоступен'));
-  assert.equal(await page.locator('#release option').count(),5);
+  assert.equal(await page.locator('#release option').count(),0);
+  assert.equal(await label('jar-size'),'');
+  for (const id of ['release','open-installer','download-jar']) assert.ok(await page.isDisabled('#'+id));
+  await page.evaluate(()=>{mock.disconnected=false; mock.empty=true;});
+  await page.click('#check-releases');
+  await page.waitForFunction(()=>document.querySelector('#release-note').textContent.includes('пока нет'));
+  assert.ok(await page.isDisabled('#download-jar'));
+  await page.evaluate(()=>{mock.empty=false;});
+  await page.click('#check-releases');
+  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
   assert.equal(await value('release'),'0.2.83-hug.16');
-  assert.ok(await page.isVisible('#download-jar'));
   await page.evaluate(()=>{ mock.bots=[]; mock.online=true; mock.players=['Alex']; });
   await page.waitForFunction(() => document.querySelector('#world-label').textContent.includes('Мир найден'),null,{timeout:6500});
   await idle();

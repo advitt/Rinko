@@ -16,6 +16,18 @@ async function ask(client: Client, github: Record<string, unknown>) {
 }
 
 async function wait(client: Client, id?: number, progress?: (n:number) => void) {
+  try {
+    return await requestRelease(client, id, progress);
+  } catch (error) {
+    // Retry a transient transport failure once. Never repeat a denied or rate-limited request.
+    if (!(error instanceof Error) || error.message !== 'unreachable') throw error;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    progress?.(0);
+    return requestRelease(client, id, progress);
+  }
+}
+
+async function requestRelease(client: Client, id?: number, progress?: (n:number) => void) {
   const {ticket} = await ask(client, id === undefined ? {op:'list'} : {op:'jar',id});
   if (!ticket) throw Error('unreachable');
   const until = Date.now()+100_000;
