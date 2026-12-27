@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en" data-version="__RINKO_VERSION__">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -39,85 +39,95 @@
             </g>
           </svg>
         </h1>
-        <p id="status" role="status">Загрузка…</p>
+        <p id="status" role="status" data-i18n="loading">Loading…</p>
       </div>
-      <button id="refresh" class="icon" type="button" disabled title="Обновить" aria-label="Обновить чаты и ботов">
+      <button id="refresh" class="icon" type="button" disabled data-title="refresh" title="Refresh" data-aria-label="refreshTitle" aria-label="Refresh chats and bots">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1.5 7M20 4v6h-6"/></svg>
       </button>
     </header>
     <section id="install" hidden aria-labelledby="install-title">
-      <div class="install-head"><h2 id="install-title">Мод для Minecraft</h2><span class="platform">Fabric</span></div>
+      <div class="install-head"><h2 id="install-title" data-i18n="modHeading">Minecraft mod</h2><span class="platform">Fabric</span></div>
       <p class="muted">Java 21 · Fabric Loader 0.16.7+</p>
       <div class="release-head">
-        <label for="release" hidden>Версия Rinko</label>
-        <span id="setup-version">Установщик · hug.12</span>
-        <button type="button" id="check-releases" title="Обновить версии из dev и main" aria-label="Проверить релизы Rinko на GitHub">
+        <label for="release" hidden data-i18n="modVersion">Rinko version</label>
+        <span id="setup-version" data-i18n="modVersion">Rinko version</span>
+        <button type="button" id="check-releases" data-title="refreshVersions" title="Refresh versions from dev and main" data-aria-label="checkGithub" aria-label="Check Rinko releases on GitHub">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-2m0 5v-5h5"/></svg>
           GitHub
         </button>
       </div>
       <select id="release" disabled aria-describedby="release-note"></select>
       <p id="release-note" class="muted" role="status"></p>
-      <div class="setup-actions" role="group" aria-label="Установщик Windows">
-        <button id="open-installer" hidden disabled type="button" aria-describedby="open-note" title="Открыть установщик Rinko в Windows">
-          <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M14 4h6v6m0-6-10 10M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>
-          <span>Открыть установщик</span>
-        </button>
-        <button id="save-installer" type="button" title="Скачать установщик Rinko для Windows (.exe)" aria-label="Скачать установщик для Windows">
-          <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
-          <span>Скачать установщик</span>
-        </button>
-      </div>
-      <p id="open-note" role="status"></p>
-      <button id="download-jar" disabled type="button" title="Скачать JAR для ручной установки">
-        <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5V7Zm0 0 9 5 9-5M12 12v10M7 5l9 5"/></svg>
-        <span>Только мод</span><small id="jar-size"></small>
+      <button id="open-installer" type="button" disabled aria-expanded="false" aria-controls="setup-panel">
+        <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v7m-3-3 3 3 3-3"/></svg>
+        <span data-i18n="installInstance">Install to instance</span>
       </button>
-      <progress id="download-progress" max="100" aria-label="Подготовка файла" hidden></progress>
+      <div id="setup-panel" hidden>
+        <div class="folder-head">
+          <strong data-i18n="installation">Installation</strong>
+          <button type="button" id="setup-close" data-aria-label="closeSetup" aria-label="Close installer" data-i18n="collapse">Collapse</button>
+        </div>
+        <p class="muted" id="folder-hint" data-i18n="folderHint">Select your game folder, mods folder or launcher’s instances folder.</p>
+        <label id="folder-label" hidden><span data-i18n="folder">Folder</span><select id="folder"></select></label>
+        <button type="button" id="pick-folder" class="secondary" data-i18n="pickFolder">Choose folder</button>
+        <label id="instance-label" hidden><span data-i18n="instance">Instance</span><select id="instance"></select></label>
+        <label id="new-label" hidden><span data-i18n="name">Name</span><input id="new-instance" value="Rinko" maxlength="48" autocomplete="off"></label>
+        <section id="changes" hidden>
+          <p id="change-path"></p>
+          <ul id="change-list"></ul>
+        </section>
+        <p id="setup-note" class="muted" role="status"></p>
+        <progress hidden id="install-progress" max="100" data-aria-label="installingMods" aria-label="Installing mods"></progress>
+        <button id="install-action" type="button" hidden data-i18n="checkInstance">Check instance</button>
+      </div>
+      <button id="download-jar" disabled type="button" data-title="saveJar" title="Download JAR for manual installation">
+        <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5V7Zm0 0 9 5 9-5M12 12v10M7 5l9 5"/></svg>
+        <span data-i18n="modOnly">Mod only</span><small id="jar-size"></small>
+      </button>
+      <progress id="download-progress" max="100" data-aria-label="preparing" aria-label="Preparing file" hidden></progress>
       <p id="download-notice" role="status"></p>
       <details class="guide">
-        <summary>Как установить мод</summary>
+        <summary data-i18n="guide">How to install the mod</summary>
         <ol>
-          <li>Закройте Minecraft и лаунчер.</li>
-          <li>В Windows нажмите «Скачать установщик» или стрелку рядом с «Открыть установщик». Запустите сохранённый EXE. Для загрузки модов нужен интернет.</li>
-          <li>Если вы запустили Ринтаву через <b>start-windows.cmd</b>, можно сразу нажать «Открыть установщик».</li>
-          <li>Выберите сборку или создайте новую и подтвердите установку.</li>
-          <li>Для ручной установки нажмите «Только мод». Удалите старые JAR Rinko и базы tungstenbot. В папке <b>mods</b> должны быть Rinko, byakushiki-0.2.5.jar и Fabric API для 1.21.1.</li>
-          <li>Разрешите подключение в панели и войдите в мир Minecraft.</li>
+          <li data-i18n="quitGame">Close Minecraft and your launcher.</li>
+          <li data-i18n="guideFolder">Select “Install to instance” and choose your game folder or mods. For Prism Launcher or MultiMC, select the instances folder.</li>
+          <li data-i18n="guideConfirm">Choose an existing instance, create one or save a modpack to import. Review the changes and confirm.</li>
+          <li data-i18n="guideManual">For manual installation, choose “Mod only”. Remove the old Rinko and tungstenbot JARs. Place Rinko, byakushiki-0.2.5.jar and Fabric API for 1.21.1 in mods.</li>
+          <li data-i18n="guideJoin">Allow access in the panel and enter a Minecraft world.</li>
         </ol>
       </details>
     </section>
     <div id="world-info" hidden>
       <span id="world-label"></span>
-      <button id="show-install" hidden aria-controls="install" type="button">Скачать мод</button>
+      <button id="show-install" hidden aria-controls="install" type="button" data-i18n="downloadMod">Download mod</button>
     </div>
-    <section id="setup" aria-label="Подключение">
+    <section id="setup" data-aria-label="connection" aria-label="Connection">
       <div class="fields" id="pair-fields">
-        <label class="wide">Чат Ринтавы<select id="conversation" disabled><option value="">Загрузка чатов…</option></select></label>
-        <label>Бот в Minecraft<select id="bots" disabled><option value="">Поиск ботов…</option></select></label>
-        <label id="executor-setting" hidden>Персонаж в чате<select id="executor" disabled><option value="auto">Автоматически</option></select></label>
-        <label id="player-setting" class="wide" hidden>Игрок<select id="player"></select></label>
+        <label class="wide"><span data-i18n="rintawaChat">Rintawa chat</span><select id="conversation" disabled><option value="" data-i18n="loadingChats">Loading chats…</option></select></label>
+        <label><span data-i18n="minecraftBot">Minecraft bot</span><select id="bots" disabled><option value="" data-i18n="searchBots">Looking for bots…</option></select></label>
+        <label id="executor-setting" hidden><span data-i18n="chatActor">Chat character</span><select id="executor" disabled><option value="auto" data-i18n="automatic">Automatic</option></select></label>
+        <label id="player-setting" class="wide" hidden><span data-i18n="player">Player</span><select id="player"></select></label>
       </div>
       <p class="hint" id="hint" aria-live="polite"></p>
       <details id="settings">
-        <summary>Дополнительно</summary>
+        <summary data-i18n="advanced">Advanced</summary>
         <div class="fields">
-          <label id="motion-setting" hidden>Характер движений<select id="motion"><option value="">Как в прошлый раз</option><option value="local">Из Minecraft</option><option value="calm">Спокойный</option><option value="energetic">Энергичный</option><option value="shy">Застенчивый</option><option value="balanced">Уравновешенный</option></select></label>
-          <label>Локальный порт<input id="port" type="number" min="1" max="65535" value="8765" required></label>
-          <label class="check" id="reactions-setting" hidden><input id="reactions" type="checkbox"><span>Реакции на действия игрока<small>До одного запроса к ИИ за 20 секунд.</small></span></label>
-          <label class="check" id="remember-setting"><input id="remember" type="checkbox" checked><span><span id="remember-title">Запомнить бота и чат</span><small>Бот вернётся при входе в одиночный мир.</small></span></label>
+          <label id="motion-setting" hidden><span data-i18n="movement">Movement style</span><select id="motion"><option value="" data-i18n="lastStyle">Same as last time</option><option value="local" data-i18n="localStyle">From Minecraft</option><option value="calm" data-i18n="calm">Calm</option><option value="energetic" data-i18n="energetic">Energetic</option><option value="shy" data-i18n="shy">Shy</option><option value="balanced" data-i18n="balanced">Balanced</option></select></label>
+          <label><span data-i18n="port">Local port</span><input id="port" type="number" min="1" max="65535" value="8765" required></label>
+          <label class="check" id="reactions-setting" hidden><input id="reactions" type="checkbox" checked><span><span data-i18n="reactions">Reactions to player actions</span><small data-i18n="rateHint">Up to one AI request every 20 seconds.</small></span></label>
+          <label class="check" id="remember-setting"><input id="remember" type="checkbox" checked><span><span id="remember-title" data-i18n="rememberLink">Remember bot and chat</span><small data-i18n="returnHint">The bot returns when you enter a single-player world.</small></span></label>
         </div>
-        <small class="build">Rinko · панель __RINKO_VERSION__</small>
+        <small class="build" data-i18n="build">Rinko · Panel __RINKO_VERSION__</small>
       </details>
     </section>
-    <section id="connection-detail" aria-label="Активное подключение" hidden></section>
+    <section id="connection-detail" data-aria-label="activeConnection" aria-label="Active connection" hidden></section>
     <div id="actions">
     <div id="errors" role="alert" hidden></div>
-    <button class="secondary" id="skip" type="button" hidden>Пропустить спорное сообщение без повтора</button>
-    <button id="toggle" type="button" disabled>Подключить</button>
+    <button class="secondary" id="skip" type="button" hidden data-i18n="skip">Skip unconfirmed message without retrying</button>
+    <button id="toggle" type="button" disabled data-i18n="connect">Connect</button>
     </div>
     <section id="activity" aria-labelledby="activity-title" hidden>
-      <h2 id="activity-title">Действия бота</h2>
+      <h2 id="activity-title" data-i18n="actions">Bot actions</h2>
       <ul id="operations"></ul>
     </section>
   </main>

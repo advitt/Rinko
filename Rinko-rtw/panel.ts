@@ -1,3 +1,4 @@
+import { localizePanel, msg, option, put, resolve, t, type Label } from './i18n';
 import { setupDownloads } from './downloads';
 import { chooseExecutor } from './executor.mjs';
 import { connectPanel } from '@rintawa/bridge';
@@ -12,7 +13,7 @@ type Bot = { id: string; name: string; boundConversation?: string };
 type Game = { bots: Bot[]; players: string[]; controlEnabled: boolean; savedBot?: Bot; serverId?:string; modVersion?:string };
 type Row = { id: string; conversation: { title: string; characterId?: string | null } };
 type Actor = { actorId: string; name: string };
-type Choice = { id: string; label: string };
+type Choice = { id: string; label: Label };
 type Discovery = { status?: Game; error?: string };
 type Recent = { items: { attribution?: { kind: string; actorId: string } | null }[] };
 
@@ -31,32 +32,32 @@ const status = element('status');
 const detail = element('connection-detail');
 const errorsView = element('errors');
 const hint = element('hint');
-const errors = new Map<string, string>();
+const errors = new Map<string, Label>();
 
-const friendly: Record<string, string> = {
-  'unreachable': 'Откройте мир Minecraft с модом Rinko и нажмите «Обновить». Проверьте порт в дополнительных настройках.',
-  'unexpected-http-status': 'Порт занят другой программой или установлена устаревшая версия Rinko.',
-  'unsupported-version': 'Версия Rinko не поддерживается. Обновите мод в Minecraft.',
-  'invalid-response': 'Не удалось прочитать ответ Rinko. Проверьте версию мода.',
-  'busy': 'Мост занят. Повторите попытку через несколько секунд.',
+const friendly: Record<string, Label> = {
+  'unreachable': msg('openWorld'),
+  'unexpected-http-status': msg('portBusy'),
+  'unsupported-version': msg('unsupportedMod'),
+  'invalid-response': msg('badReply'),
+  'busy': msg('busy'),
 };
 
-function report(source: string, error: string) {
+function report(source: string, error: Label) {
   if (error) errors.set(source, error);
   else errors.delete(source);
-  errorsView.textContent = [...new Set(errors.values())].join('\n');
+  put(errorsView, () => [...new Set([...errors.values()].map(resolve))].join('\n'));
   errorsView.hidden = errors.size === 0;
 }
 
-function state(text: string, kind = '') {
-  status.textContent = text;
+function state(text: Label, kind = '') {
+  put(status, text);
   status.dataset.state = kind;
 }
 
-function options(field: HTMLSelectElement, items: Choice[], value: string, placeholder: string) {
+function options(field: HTMLSelectElement, items: Choice[], value: string, placeholder: Label) {
   const valid = items.some(item => item.id === value);
-  const rows = items.map(item => new Option(item.label, item.id));
-  if (!valid) rows.unshift(new Option(placeholder, ''));
+  const rows = items.map(item => option(item.label, item.id));
+  if (!valid) rows.unshift(option(placeholder, ''));
   field.replaceChildren(...rows);
   field.value = valid ? value : '';
 }
@@ -65,12 +66,14 @@ function describe(name: string, id: string, names: string[]) {
   return names.filter(n => n === name).length > 1 ? name + ' · ' + id.slice(-6) : name;
 }
 
-function summary(rows: [string, string][]) {
+function summary(rows: [Label, Label][]) {
   detail.replaceChildren(...rows.map(([key, text]) => {
     const row = document.createElement('p');
     const value = document.createElement('strong');
-    value.textContent = text;
-    row.append(key, value);
+    const title = document.createElement('span');
+    put(title, key);
+    put(value, text);
+    row.append(title, value);
     return row;
   }));
 }
@@ -115,10 +118,6 @@ async function startPanel() {
   let savedBot:Bot|undefined;
   let stoppingFailed=false;
   let discovery=0, misses=0, editedAt=-Infinity;
-  let reactionPair='';
-  function reactionKey() {
-    return [port.value,game?.serverId,conversations.value,bots.value,player.value,selectedActor()].join('/');
-  }
 
   async function listChats() {
     const items: Row[] = [];
@@ -129,7 +128,7 @@ async function startPanel() {
         after ? { after } : {}, AbortSignal.timeout(4500));
       for (const row of page.items) if (RINTAWA_DEV || row.conversation.characterId) items.push(row);
       after = page.next;
-      if (after && seen.has(after)) throw new Error('Чат вернул повторяющуюся страницу диалогов.');
+      if (after && seen.has(after)) throw new Error(t('duplicatePage'));
       if (after) seen.add(after);
     } while (after);
     return items;
@@ -159,7 +158,6 @@ async function startPanel() {
   }
 
   function render() {
-    if (!actorLoading && reactionPair!==reactionKey()) reactions.checked=false;
     const bot = game?.bots.find(b => b.id === bots.value);
     const picking = busy || running;
     const chatOnly = RINTAWA_DEV && executor.value === '';
@@ -173,41 +171,43 @@ async function startPanel() {
     bots.disabled = picking || !game?.bots.length;
     player.disabled = picking || !game?.players.length;
     executor.disabled = picking || actorLoading || !conversations.value;
+    reactions.checked = !chatOnly && sync.reactionsEnabled;
     motion.disabled = reactions.disabled = picking || chatOnly;
     port.disabled = remember.disabled = picking;
     toggle.disabled = busy || actorLoading || (!running && !permission && !empty && !ready);
     toggle.classList.toggle('secondary', running);
-    toggle.textContent = stoppingFailed ? 'Повторить отключение' : running ? 'Отключить' : permission ? 'Разрешить доступ к Minecraft' :
-      !game ? 'Проверить подключение' : empty ? 'Проверить ещё раз' : 'Подключить';
+    put(toggle, stoppingFailed ? msg('retryDisconnect') : running ? msg('disconnect') : permission ? msg('allowMinecraft') :
+      !game ? msg('checkConnection') : empty ? msg('checkAgain') : msg('connect'));
     element('world-info').hidden = running || permission;
     element('world-info').dataset.found = String(!!game);
-    element('world-label').textContent = game
-      ? 'Мир найден' + (game.modVersion ? ' · Ринко ' + game.modVersion : '')
-      : permission ? ''
-      : 'Жду запуска мира на порту ' + port.value + '. Оставьте панель открытой, и Rinko найдёт игру автоматически.';
-    showInstall?.(!!game, running);
+    const version=game?.modVersion;
+    put(element('world-label'), game
+      ? () => t('worldFound') + (version ? ' · Rinko ' + version : '')
+      : permission ? '' : msg('waitingPort',{port:port.value}));
+    showInstall?.(!!game, running, busy);
     element('pair-fields').hidden = !game;
     for (const id of ['motion-setting','reactions-setting']) element(id).hidden = !RINTAWA_DEV || !game;
     if (!game) element('remember-setting').hidden = true;
     if (busy || running) return;
-    let message = '';
+    let message: Label = '';
     if (permission || !game) message = '';
-    else if (!game.players.length) message = 'Войдите в мир Minecraft. Игрок появится в списке автоматически.';
-    else if (!game.bots.length) message = 'Создайте бота командой /bot spawn Rinko. Он появится здесь автоматически.';
-    else if (!rows.length) message = 'Создайте диалог в Chat и нажмите «Обновить».';
-    else if (!conversations.value) message = 'Выберите чат Ринтавы для подключения.';
-    else if (!bot) message = 'Выберите бота в Minecraft.';
-    else if (!player.value) message = 'Выберите своего игрока.';
-    else if (actorLoading) message = 'Загрузка участников…';
-    else if (RINTAWA_DEV && !chatOnly && !selectedActor()) message = 'Выберите персонажа или режим «Только переписка».';
+    else if (!game.players.length) message = msg('joinWorld');
+    else if (!game.bots.length) message = msg('spawnBot');
+    else if (!rows.length) message = msg('createChat');
+    else if (!conversations.value) message = msg('selectChatHint');
+    else if (!bot) message = msg('selectBotHint');
+    else if (!player.value) message = msg('selectPlayerHint');
+    else if (actorLoading) message = msg('loadingActors');
+    else if (RINTAWA_DEV && !chatOnly && !selectedActor()) message = msg('chooseMode');
     else if (replacement && remember.checked && savedBot) {
       const old=rows.find(row=>row.id===savedBot?.boundConversation)?.conversation.title || savedBot.boundConversation;
-      message='Привязка '+savedBot.name+' / '+old+' будет заменена на '+bot.name+' / '+rows.find(row=>row.id===conversations.value)?.conversation.title+'.';
+      const next=rows.find(row=>row.id===conversations.value)?.conversation.title;
+      message=msg('replaceWarning',{before:savedBot.name+' / '+old,after:bot.name+' / '+next});
     }
-    else if (chatOnly) message = 'Только переписка. Игровые задания и реакции отключены.';
-    else if (bot.boundConversation === conversations.value) message = 'Бот и чат уже сохранены. Отвязать — /rin-unbind.';
-    hint.textContent = message;
-    state(ready ? 'Готово к подключению' : permission ? 'Нужен доступ' : game ? 'Настройка подключения' : 'Ожидание мира',
+    else if (chatOnly) message = msg('chatOnlyHint');
+    else if (bot.boundConversation === conversations.value) message = msg('linkedHint');
+    put(hint, message);
+    state(ready ? msg('ready') : permission ? msg('accessNeeded') : game ? msg('settingUp') : msg('waiting'),
           ready ? 'online' : !game && !permission ? 'waiting' : '');
   }
 
@@ -217,7 +217,7 @@ async function startPanel() {
     const conversation = conversations.value;
     report('actors', '');
     actorLoading = RINTAWA_DEV && !!conversation;
-    executor.replaceChildren(new Option(actorLoading ? 'Загрузка…' : 'Выберите чат', 'auto'));
+    executor.replaceChildren(option(actorLoading ? msg('loading') : msg('selectChat'), 'auto'));
     render();
     if (!actorLoading) return;
     try {
@@ -228,16 +228,17 @@ async function startPanel() {
       autoActor = chooseExecutor(actors, {botName: bot?.name ?? '', narratorId,
         previous: sync.matchingActor(link), recent: speakers});
       const names = actors.map(a => a.name);
-      const label = (a: Actor) => a.actorId === narratorId ? a.name + ' · рассказчик' : describe(a.name, a.actorId, names);
-      executor.replaceChildren(new Option(autoActor ? label(autoActor) + ' · авто' : 'Выберите персонажа', 'auto'),
-        ...actors.map(a => new Option(label(a), a.actorId)), new Option('Только переписка', ''));
+      const label = (a: Actor) => a.actorId === narratorId ? a.name + ' · ' + t('narrator') : describe(a.name, a.actorId, names);
+      const suggested = autoActor;
+      executor.replaceChildren(option(suggested ? () => label(suggested) + ' · ' + t('auto') : msg('chooseActor'), 'auto'),
+        ...actors.map(a => option(() => label(a), a.actorId)), option(msg('chatOnly'), ''));
       executor.value = prior === '' || actors.some(a => a.actorId === prior) ? prior : 'auto';
-      if (!actors.length && prior !== '') report('actors', 'В сцене нет персонажей. Добавьте участника или выберите «Только переписка».');
+      if (!actors.length && prior !== '') report('actors', msg('noCast'));
     } catch {
       if (ticket !== actorRequest) return;
-      executor.replaceChildren(new Option('Нет данных о сцене', 'auto'), new Option('Только переписка', ''));
+      executor.replaceChildren(option(msg('noScene'), 'auto'), option(msg('chatOnly'), ''));
       if (prior === '') executor.value = '';
-      else report('actors', 'Не удалось загрузить участников. Проверьте роли в Ринтаве или выберите «Только переписка».');
+      else report('actors', msg('castError'));
     } finally {
       if (ticket === actorRequest) { actorLoading = false; render(); }
     }
@@ -255,12 +256,12 @@ async function startPanel() {
       : available.length === 1 ? available[0] : !manualChat && bound.length === 1 ? bound[0] : undefined;
     const chat = manualChat || (exists(bot?.boundConversation) ? bot?.boundConversation : '')
       || (exists(active) ? active : '') || (rows.length === 1 ? rows[0].id : '');
-    const titles = rows.map(r => r.conversation.title || 'Без названия');
+    const titles = rows.map(r => r.conversation.title);
     options(conversations, rows.map(({id, conversation: c}) => ({
-      id, label: describe(c.title || 'Без названия', id, titles) + (id === active ? ' · открыт' : ''),
-    })), chat, rows.length ? 'Выберите чат' : 'Нет чатов');
+      id, label: () => describe(c.title || t('untitled'), id, titles.map(v => v || t('untitled'))) + (id === active ? ' · ' + t('openChat') : ''),
+    })), chat, rows.length ? msg('selectChat') : msg('noChats'));
     options(bots, available.map(b => ({id: b.id, label: b.name})), bot?.id ?? '',
-      permission ? 'Нужен доступ к игре' : !game ? 'Нет связи' : available.length ? 'Выберите бота' : 'Нет ботов');
+      permission ? msg('gamePermission') : !game ? msg('offline') : available.length ? msg('chooseBot') : msg('noBots'));
     // A Minecraft save has one companion. Never carry consent to replace it to another pair.
     const saved = savedBot = game?.savedBot ?? available.find(b => b.boundConversation);
     const same = !!saved && saved.id === bots.value && saved.boundConversation === conversations.value;
@@ -268,9 +269,9 @@ async function startPanel() {
     if (replacement !== conflict) remember.checked = !conflict;
     replacement = conflict;
     element('remember-setting').hidden = same;
-    element('remember-title').textContent = conflict ? 'Заменить привязку в этом мире' : 'Запомнить бота и чат';
+    put(element('remember-title'), conflict ? msg('replaceLink') : msg('rememberLink'));
     const names = game?.players ?? [];
-    options(player, names.map(id => ({id, label: id})), manualPlayer || (names.length === 1 ? names[0] : ''), 'Выберите игрока');
+    options(player, names.map(id => ({id, label: id})), manualPlayer || (names.length === 1 ? names[0] : ''), msg('selectPlayer'));
     element('player-setting').hidden = names.length < 2;
   }
 
@@ -285,13 +286,13 @@ async function startPanel() {
     actorLoading = false;
     errors.clear();
     report('connection', '');
-    hint.textContent = '';
-    state(connect ? 'Подключение…' : 'Поиск чатов и ботов…', 'busy');
+    put(hint, '');
+    state(connect ? msg('connecting') : msg('discovering'), 'busy');
     render();
     try {
       const [list, focused, reply] = await Promise.all([
         listChats().catch(() => {
-          report('chats', 'Не удалось прочитать список чатов. Проверьте, что Chat включён в этом мире.');
+          report('chats', msg('listError'));
           return [] as Row[];
         }),
         minecraftRequest<{chat?: {conversation: string; title: string}}>(client, {port: target, active_chat: true})
@@ -309,9 +310,8 @@ async function startPanel() {
       if (game?.serverId && before.bot && game.serverId!==before.server) {
         manualBot='';
         remember.checked=false;
-        reactions.checked=false;
       }
-      if (!game && !permission && reply.error !== 'unreachable') report('game', friendly[reply.error ?? ''] || reply.error || 'Мод Rinko не ответил.');
+      if (!game && !permission && reply.error !== 'unreachable') report('game', friendly[reply.error ?? ''] || reply.error || msg('noReply'));
       if (game && !game.bots.some(b => b.id === manualBot)) manualBot = '';
       if (game && !game.players.includes(manualPlayer)) manualPlayer = '';
       if (!rows.some(row => row.id === manualChat)) manualChat = '';
@@ -334,7 +334,7 @@ async function startPanel() {
       const conversation = conversations.value;
       const actorId = RINTAWA_DEV ? selectedActor() : undefined;
       if (changed || (before.actor && before.actor !== actorId)) {
-        report('connection', 'Список изменился. Проверьте новый выбор и нажмите «Подключить» ещё раз.');
+        report('connection', msg('listChanged'));
         return;
       }
       if (!bot || !conversation || !player.value || (RINTAWA_DEV && executor.value !== '' && !actorId)) return;
@@ -346,17 +346,17 @@ async function startPanel() {
       const chat = await sync.start(link);
       if (!RINTAWA_DEV || actorId) await actions.start(link);
       running = true;
-      state('Подключено', 'online');
-      const info: [string, string][] = [['Чат', chat.title], ['Бот', bot.name], ['Игрок', link.player]];
-      if (RINTAWA_DEV) info.splice(1, 0, ['Персонаж', actorId ?
-        executor.selectedOptions[0].text.replace(/ · авто$/, '') : 'Только переписка']);
-      if (chat.remembered || bot.boundConversation === conversation) info.push(['Привязка', 'Сохранена в мире']);
-      else if (link.remember) info.push(['Привязка', 'Только на этот сеанс']);
-      if (link.reactions) info.push(['Реакции на действия игрока', 'Включены']);
+      state(msg('connected'), 'online');
+      const info: [Label, Label][] = [[msg('chat'), chat.title], [msg('bot'), bot.name], [msg('player'), link.player]];
+      if (RINTAWA_DEV) info.splice(1, 0, [msg('actor'), actorId ?
+        () => [...executor.options].find(o=>o.value===actorId)?.text ?? executor.selectedOptions[0].text : msg('chatOnly')]);
+      if (chat.remembered || bot.boundConversation === conversation) info.push([msg('link'), msg('worldSaved')]);
+      else if (link.remember) info.push([msg('link'), msg('sessionOnly')]);
+      if (link.reactions) info.push([msg('reactions'), msg('enabled')]);
       summary(info);
       report('actors', '');
       element<HTMLDetailsElement>('settings').open = false;
-      if (actorId && !game.controlEnabled) report('control', 'Чат работает. Управление ботом выключено на сервере.');
+      if (actorId && !game.controlEnabled) report('control', msg('controlOff'));
     } catch (error) {
       if (connect) await Promise.allSettled([sync.stop(), actions.stop()]);
       report('connection', message(error));
@@ -373,21 +373,19 @@ async function startPanel() {
   async function stop() {
     busy = true;
     render();
-    state('Отключение…', 'busy');
+    state(msg('disconnecting'), 'busy');
     const results = await Promise.allSettled([sync.stop(), actions.stop()]);
     busy = false;
     const failure = results.find(result => result.status === 'rejected');
     stoppingFailed=failure?.status==='rejected';
     if (failure?.status === 'rejected') {
-      state('Отключение не подтверждено','error');
+      state(msg('unconfirmed'),'error');
       report('connection',message(failure.reason));
       render();
       return;
     }
     running=false;
     skip.hidden=true;
-    reactions.checked=false;
-    reactionPair='';
     motion.value='';
     await discover(false);
   }
@@ -419,13 +417,12 @@ async function startPanel() {
     render();
   };
   remember.onchange = render;
-  reactions.onchange = () => { reactionPair=reactions.checked ? reactionKey() : ''; };
+  reactions.onchange = () => { sync.reactionsEnabled = reactions.checked; };
 
   port.oninput = () => {
     discovery++;
     editedAt=performance.now();
     permission = false;
-    reactions.checked=false;
     report('game', '');
     report('connection', '');
     manualBot = manualPlayer = '';
@@ -464,11 +461,12 @@ async function startPanel() {
 }
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : 'Не удалось подключиться к Minecraft.';
+  return error instanceof Error ? error.message : t('connectError');
 }
 
+localizePanel();
 void startPanel().catch(error => {
-  state('Панель недоступна', 'error');
+  state(msg('unavailable'), 'error');
   report('connection', message(error));
   refresh.disabled = false;
   refresh.onclick = () => location.reload();

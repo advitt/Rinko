@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import { traits, reaction, type Expression } from './motion';
 import type { Client } from '@rintawa/bridge';
 import { DomainClient } from '@rintawa/domain';
@@ -23,7 +24,9 @@ export async function createChatSync(client: Client, reportError: (error: string
   const saved = restored?.state ?? await client.getState();
   let blocked = false;
   let notice = '';
-  const [savedBot, savedActor, savedMotion, savedServer] = (saved.executor ?? '').split('/');
+  const [savedBot, savedActor, savedMotion, savedServer, savedReactions] = (saved.executor ?? '').split('/');
+  // Carry an explicit opt-out in the existing field, leaving space for delivery receipts.
+  let reactionsEnabled = savedReactions !== 'off';
   const receipt = RINTAWA_DEV && saved.receipt ? JSON.parse(saved.receipt) as Receipt : undefined;
   if (receipt && saved.run) receipt.operation = JSON.parse(saved.run);
   if (receipt && saved.admission) receipt.admission = saved.admission;
@@ -45,14 +48,14 @@ export async function createChatSync(client: Client, reportError: (error: string
       cursor: binding.cursor, inboxHead: binding.inboxHead,
       // ViewState allows eight keys, including the in-flight receipt and operation.
       ...(binding.botId
-        ? { executor: [binding.botId,binding.actorId,binding.motion,binding.serverId].join('/') } : {}),
+        ? { executor: [binding.botId,binding.actorId,binding.motion,binding.serverId].join('/') + (reactionsEnabled ? '' : '/off') } : {}),
       ...(binding.receipt ? { receipt: JSON.stringify(receipt) } : {}),
       ...(operation ? { run: JSON.stringify(operation) } : {}),
       ...(admission ? { admission } : {}),
     };
     if (worldId) {
       const reply = await minecraftRequest<{saved?:boolean}>(client, {port:binding.port, save_panel:state});
-      if (!reply.saved) throw new Error('Не удалось сохранить состояние доставки.');
+      if (!reply.saved) throw new Error(t('deliveryError'));
     }
     await client.setState(state);
     previous = { ...binding };
@@ -63,8 +66,8 @@ export async function createChatSync(client: Client, reportError: (error: string
       port: binding.port, inbox: binding.player,
       inbox_binding: { conversation: binding.conversation, head: binding.inboxHead, session:binding.sessionId },
     });
-    if (response.error==='stale-session') throw new Error('Сеанс завершён или открыт в другой панели. Подключитесь заново.');
-    if (!Array.isArray(response.messages)) throw new Error(`Нет связи с очередью Minecraft${response.error ? ` (${response.error})` : ''}.`);
+    if (response.error==='stale-session') throw new Error(t('staleSession'));
+    if (!Array.isArray(response.messages)) throw new Error(t('queueConnection',{error:response.error ? ` (${response.error})` : ''}));
     return {prompts:response.messages, gesture:response.gesture};
   }
 
@@ -74,18 +77,18 @@ export async function createChatSync(client: Client, reportError: (error: string
         worldId, serverId:binding.serverId, replaceBot:binding.replaceBot, replaceChat:binding.replaceChat,
         sessionId:binding.sessionId, actorId:binding.actorId, motion:role==='start' ? traits(binding.motion) : undefined },
     });
-    if (reply.error === 'player-offline') throw new Error('Игрок вышел из мира. Обновите список игроков.');
+    if (reply.error === 'player-offline') throw new Error(t('playerLeft'));
     // The mod returns 422 before opening the session if it cannot save a companion.
     // Retry once without saving, never after a timeout or an ambiguous delivery.
     if (role === 'start' && binding.remember && reply.error === 'binding-unavailable') {
       binding.remember = false;
       return signal(binding, role);
     }
-    if (reply.error==='binding-changed') throw new Error('Привязка изменилась. Обновите список и подтвердите замену.');
-    if (reply.error==='pending-messages') throw new Error('В другом чате остались сообщения. Вернитесь в него для доставки или после отключения введите /rin-discard confirm, чтобы удалить очередь.');
+    if (reply.error==='binding-changed') throw new Error(t('linkChanged'));
+    if (reply.error==='pending-messages') throw new Error(t('pending'));
     if (role==='stop' && reply.error==='stale-session') return;
-    if (role==='stop' && !reply.delivered) throw new Error('Игра не подтвердила отключение. Повторите попытку.');
-    if (!reply.delivered) throw new Error('Не удалось подключить чат Rinko. Проверьте связь и повторите попытку.');
+    if (role==='stop' && !reply.delivered) throw new Error(t('retryStop'));
+    if (!reply.delivered) throw new Error(t('linkFailed'));
   }
 
   async function poll(current: NonNullable<typeof session>) {
@@ -115,10 +118,10 @@ export async function createChatSync(client: Client, reportError: (error: string
             }, binding.actorId);
           } catch (error) {
             if (message(error)!=='invalid-character-reply') throw error;
-            notice='Ответ персонажа не удалось прочитать. Действие могло начаться. Проверьте задания перед повтором.';
+            notice=t('checkTask');
             await minecraftRequest(client,{port:binding.port,chat:{
               conversationId:binding.conversation, sessionId:binding.sessionId, player:binding.player,
-              role:'assistant', character:'Ринко', messageId:prompt.id, text:notice
+              role:'assistant', character:'Rinko', messageId:prompt.id, text:notice
             }}).catch(()=>{});
           }
           await save({ ...binding, inboxHead: prompt.id, receipt: undefined });
@@ -134,14 +137,14 @@ export async function createChatSync(client: Client, reportError: (error: string
             binding.receipt=undefined;
           } else {
             blocked=true;
-            notice='Игра не вернула сообщение '+receipt.event+'. Результат неизвестен. Проверьте историю чата перед продолжением.';
+            notice=t('missingMessage',{id:receipt.event});
           }
         }
       }
     } catch (error) {
       if (binding.receipt && !current.abort.signal.aborted) {
         blocked=true;
-        notice=message(error)+' Проверьте в чате результат сообщения '+binding.receipt.event+'.';
+        notice=message(error)+' '+t('checkMessage',{id:binding.receipt.event});
       } else errors.push(message(error));
     }
     finally { clearInterval(keepAlive); }
@@ -176,13 +179,13 @@ export async function createChatSync(client: Client, reportError: (error: string
                 cue:mine && index===0 ? reaction(entry.message.text,expression) : undefined,
                 role: entry.message.role, botId: mine || !binding.actorId && !entry.attribution?.actorId ? binding.botId : undefined, promptId: current.echoes.get(entry.messageId),
                 player: binding.player, character: entry.attribution?.name || (entry.message.role === 'user'
-                  ? binding.player : 'Рассказчик'), text: parts[index],
+                  ? binding.player : t('narratorName')), text: parts[index],
               },
             });
             if (!response.delivered) {
               throw new Error(response.error === 'player-offline'
-                ? `Игрок ${binding.player} не в мире Minecraft.`
-                : `Не удалось отправить реплику в Minecraft${response.error ? ` (${response.error})` : ''}.`);
+                ? t('playerOffline',{player:binding.player})
+                : t('sendError',{error:response.error ? ` (${response.error})` : ''}));
             }
           }
           current.echoes.delete(entry.messageId);
@@ -203,6 +206,8 @@ export async function createChatSync(client: Client, reportError: (error: string
   }
 
   return {
+    get reactionsEnabled() { return reactionsEnabled; },
+    set reactionsEnabled(value: boolean) { reactionsEnabled = value; },
     get lastPort() { return previous?.port; },
     get blocked() { return blocked; },
     async skip() {
@@ -218,7 +223,7 @@ export async function createChatSync(client: Client, reportError: (error: string
       await save({...binding,inboxHead:head,receipt:undefined});
       binding.inboxHead=head;
       binding.receipt=undefined;
-      notice='Сообщение '+id+' пропущено без повторного запуска.';
+      notice=t('skipped',{id});
       blocked=false;
       reportError(notice);
     },
@@ -232,7 +237,7 @@ export async function createChatSync(client: Client, reportError: (error: string
         'recent', { conversationId: link.conversation }, AbortSignal.timeout(4000),
       );
       const itemId = recent.conversation.characterId;
-      if (!RINTAWA_DEV && !itemId) throw new Error('В выбранном диалоге нет персонажа.');
+      if (!RINTAWA_DEV && !itemId) throw new Error(t('noCharacter'));
       const character = RINTAWA_DEV ? 'Assistant' : (await characters.request<{ card: { name: string } }>(
         'get', { itemId }, AbortSignal.timeout(4000),
       )).card.name;
@@ -240,7 +245,7 @@ export async function createChatSync(client: Client, reportError: (error: string
         && previous.port === link.port && previous.botId === link.botId && previous.actorId === link.actorId
         && previous.serverId === link.serverId ? previous : null;
       if (!saved && previous?.receipt && previous.serverId===link.serverId)
-        throw new Error('Сначала проверьте неподтверждённое сообщение в предыдущем чате.');
+        throw new Error(t('previousMessage'));
       const binding: Binding = {
         ...link, sessionId:crypto.randomUUID(),
         cursor: saved?.cursor ?? (RINTAWA_DEV ? recent.conversation.lastEntryId : recent.head) ?? '',
@@ -250,7 +255,7 @@ export async function createChatSync(client: Client, reportError: (error: string
       // Older bridges return an unscoped queue, so only skip the backlog on first connection.
       if (!saved && !link.serverId) {
         const queue = await minecraftRequest<{messages?:Prompt[]}>(client,{port:link.port,inbox:link.player});
-        if (!Array.isArray(queue.messages)) throw new Error('Не удалось открыть очередь Minecraft.');
+        if (!Array.isArray(queue.messages)) throw new Error(t('queueOpenError'));
         binding.inboxHead=queue.messages.at(-1)?.id ?? '';
       }
       blocked=false;
@@ -284,7 +289,7 @@ export async function createChatSync(client: Client, reportError: (error: string
         try {
           await signal(current.binding, 'stop');
           const result=await minecraftRequest<{error?:string}>(client, {port:current.binding.port, clear_inbox:true});
-          if (result.error) throw new Error('Не удалось закрыть очередь Minecraft.');
+          if (result.error) throw new Error(t('queueCloseError'));
         } catch (error) {
           session=current; // Keep a handle for an explicit retry. Polling stays stopped.
           throw error;
@@ -299,7 +304,7 @@ export async function createChatSync(client: Client, reportError: (error: string
 }
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : 'Связь с Minecraft прервалась.';
+  return error instanceof Error ? error.message : t('connectionLost');
 }
 
 // The game limits UTF-16 units, while the WASM adapter limits the JSON body in bytes.

@@ -105,6 +105,16 @@ async function test() {
     assert.equal(sent.at(-4).motion,undefined);
     assert.equal(sent.at(-2).cue,undefined);
     assert.notEqual(sent.at(-2).sessionId,sent[4].sessionId);
+    assert.equal(sync.reactionsEnabled,true);
+    sync.reactionsEnabled=false;
+    await sync.start(link);
+    await sync.stop();
+    const reopened=await createChatSync(client,()=>{});
+    assert.equal(reopened.reactionsEnabled,false);
+    reopened.reactionsEnabled=true;
+    await reopened.start(link);
+    await reopened.stop();
+    assert.equal((await createChatSync(client,()=>{})).reactionsEnabled,true);
   } finally { global.setTimeout=original; }
 }
 test().then(()=>console.log('Rintawa sync OK'));

@@ -1,3 +1,4 @@
+import { msg, t } from './i18n';
 import type { Client } from '@rintawa/bridge';
 import { BridgeError } from '@rintawa/bridge';
 import { DomainClient, DomainError, ExecutionAdmissionUnknown, ExecutionClient, type ExecutionOperation } from '@rintawa/domain';
@@ -25,7 +26,7 @@ export function createDevInbox(client: Client, chats: DomainClient) {
     actorId?: string,
   ) {
     if (receipt && (receipt.event !== prompt.id || receipt.conversation !== conversation)) {
-      throw new Error('Ожидается подтверждение предыдущего /rin.');
+      throw new Error(t('waitingCommand'));
     }
     if (!receipt) {
       const { conversation: basis } = await chats.request<{
@@ -36,7 +37,7 @@ export function createDevInbox(client: Client, chats: DomainClient) {
         'get-actors', { itemIds: [playerId] }, signal,
       );
       const player = items.find(item => item.actorId === playerId);
-      if (!player) throw new Error('Не найден персонаж игрока в Rintawa.');
+      if (!player) throw new Error(t('missingPlayerActor'));
       const [messageId, entryId] = await chats.allocate(2);
       signal.throwIfAborted();
       receipt = { event: prompt.id, conversation, messageId, entryId, phase: 'append' };
@@ -55,7 +56,7 @@ export function createDevInbox(client: Client, chats: DomainClient) {
       const result = await chats.wait(operation, signal);
       if (result.status === 'failed') {
         await checkpoint(undefined);
-        throw new Error(`Chat отклонил /rin: ${result.reason}`);
+        throw new Error(t('chatRejected',{reason:String(result.reason)}));
       }
       if (result.status === 'committed') {
         receipt = { ...receipt, phase: 'committed' };
@@ -69,11 +70,11 @@ export function createDevInbox(client: Client, chats: DomainClient) {
           messageId: receipt.messageId, expectedRevision: '0',
         }, signal);
         if (saved.role !== 'user' || saved.text !== prompt.text || saved.attribution?.kind !== 'player') {
-          throw new Error('Сохранённая реплика не соответствует событию /rin.');
+          throw new Error(t('wrongMessage'));
         }
       } catch (error) {
         if (error instanceof DomainError && error.code === 'not-found') {
-          throw new Error('Запись /rin ещё не подтверждена. Повторная отправка отключена.');
+          throw new Error(t('commandPending'));
         }
         throw error;
       }
@@ -104,7 +105,7 @@ export function createDevInbox(client: Client, chats: DomainClient) {
       });
     }
     // A lost admission acknowledgement must never start a second run.
-    if (!operation) throw new Error('Запуск ответа не подтверждён. Повторная отправка отключена.');
+    if (!operation) throw new Error(t('replyPending'));
     try {
       await checkpoint({ ...receipt, admission: undefined, operation });
       const result = await execution.observe(operation, signal);
@@ -122,8 +123,8 @@ export type { Receipt };
 export type Gesture = { source: string; id: string; botId: string; conversationId: string; kind: 'petted' | 'petting_rejected' };
 const eventsPoint = 'rintawa/events/v1';
 const observation = {
-  petted: 'Игрок мягко гладит вас по голове.',
-  petting_rejected: 'Игрок слишком резко гладил вас по голове. Вам это не понравилось.',
+  petted: msg('petted'),
+  petting_rejected: msg('petRejected'),
 };
 
 export function createReactions(client: Client, chats: DomainClient) {
@@ -132,9 +133,9 @@ export function createReactions(client: Client, chats: DomainClient) {
   let next = 0;
   async function events(request: object, signal: AbortSignal) {
     const replies = await client.query(eventsPoint, new TextEncoder().encode(JSON.stringify(request)), signal);
-    if (replies.length !== 1) throw new Error('Для реакций нужен один компонент External Events в мире Rintawa.');
+    if (replies.length !== 1) throw new Error(t('eventsRequired'));
     const reply = JSON.parse(new TextDecoder().decode(replies[0]));
-    if (reply.ok !== true) throw new Error('External Events — ' + (reply.error?.code ?? 'ошибка ответа'));
+    if (reply.ok !== true) throw new Error('External Events — ' + (reply.error?.code ?? t('responseError')));
     return reply.value;
   }
   return async (gesture: Gesture, link: { conversation: string; botId?: string; actorId?: string },
@@ -149,11 +150,11 @@ export function createReactions(client: Client, chats: DomainClient) {
     const source = gesture.source;
     const type = 'minecraft.' + gesture.kind;
     const subscription = await events({op:'subscribe', source, recipient, types:[type]}, signal);
-    if (!subscription.subscribed) throw new Error('Нет подписки на события Minecraft.');
+    if (!subscription.subscribed) throw new Error(t('noEvents'));
     try {
       const result = await events({op:'publish', event:{
         source, recipient, type, actor:'player', importance:0.8, ttlMs:60000,
-        payload:{description:observation[gesture.kind]},
+        payload:{description:observation[gesture.kind]()},
       }}, signal);
       if (result.status !== 'accepted') throw new Error('External Events — ' + result.status);
       const {conversation} = await chats.request<{conversation:{revision:string;lastEntryId:string|null}}>(
@@ -161,7 +162,7 @@ export function createReactions(client: Client, chats: DomainClient) {
       const cfg = await chats.request<{profileId:string;inputSchema:string;config:{context:{binding:string}[]}}>(
         'get-execution', {}, signal);
       if (cfg.profileId !== profile.stockProfileId && cfg.profileId !== profile.profileId)
-        throw new Error('Для реакции нужен профиль Text Roleplay + Minecraft.');
+        throw new Error(t('reactionProfile'));
       signal.throwIfAborted();
       next = performance.now() + 20000;
       const operation = await execution.begin(profile.profileId,cfg.inputSchema,{

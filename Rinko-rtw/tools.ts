@@ -1,3 +1,4 @@
+import { msg, put, resolve, t, type Label } from './i18n';
 import type { Client } from '@rintawa/bridge';
 import { minecraftRequest } from './minecraft-client';
 import type { ChatLink } from './chat-sync';
@@ -13,26 +14,26 @@ type Action = { name: string; operationId?: string; response?: { result?: unknow
 type Target = ChatLink & { botId: string };
 type Session = { target: Target; approval: object; last: string; update?: Promise<void>; closing?: boolean; timer?: ReturnType<typeof setTimeout> };
 
-const states = { running: 'В работе', completed: 'Готово', cancelled: 'Отменено', failed: 'Ошибка', unknown: 'Проверяем результат' };
-const labels: Record<string, string> = {
-  go_to: 'Движение к цели', collect_item: 'Сбор предметов', give_item: 'Передача игроку', get_bot_state: 'Проверка состояния бота',
-  follow_player: 'Следование за игроком',
-  drop_item: 'Выброс предметов',
-  bring_item: 'Сбор и бросок игроку',
+const states = { running: msg('running'), completed: msg('completed'), cancelled: msg('cancelled'), failed: msg('failed'), unknown: msg('unknown') };
+const labels: Record<string, Label> = {
+  go_to: msg('goTo'), collect_item: msg('collect'), give_item: msg('give'), get_bot_state: msg('botState'),
+  follow_player: msg('follow'),
+  drop_item: msg('drop'),
+  bring_item: msg('bring'),
 };
-const errors: Record<string, string> = {
-  'bot-busy': 'Бот уже выполняет другую задачу.',
-  'bot-not-found': 'Бот больше не в мире.',
-  'unknown-item': 'Бот не умеет добывать указанный предмет.',
-  'recipient-unavailable': 'Игрок недоступен или в другом измерении.',
-  'recipient-inventory-full': 'В инвентаре игрока не хватило места.',
-  'not-enough-items': 'У бота не хватает предметов.',
-  'operation-not-found': 'Операция больше не отслеживается.',
-  'tool-outcome-unknown': 'Minecraft не подтвердил результат. Проверяем статус.',
-  'control-disabled': 'Сервер не разрешил действия бота.',
-  'cannot-aim': 'Не удалось повернуться к игроку для броска.',
-  'inventory-busy': 'Инвентарь занят.',
-  'drop-refused': 'Предмет остался в инвентаре.',
+const errors: Record<string, Label> = {
+  'bot-busy': msg('botBusy'),
+  'bot-not-found': msg('botGone'),
+  'unknown-item': msg('unknownItem'),
+  'recipient-unavailable': msg('noRecipient'),
+  'recipient-inventory-full': msg('inventoryFull'),
+  'not-enough-items': msg('notEnough'),
+  'operation-not-found': msg('notTracked'),
+  'tool-outcome-unknown': msg('unknownResult'),
+  'control-disabled': msg('controlDenied'),
+  'cannot-aim': msg('aimError'),
+  'inventory-busy': msg('inventoryBusy'),
+  'drop-refused': msg('dropRefused'),
 };
 
 export function createActions(client: Client, reportError: (error: string) => void, reportPoll: (error: string) => void) {
@@ -45,7 +46,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
     const response = await minecraftRequest<{ tools?: Tool[]; result?: T; error?: string }>(client, {
       port, tools: name ? { name, arguments: args } : {},
     });
-    if (response.error) throw new Error(errors[response.error] ?? response.error);
+    if (response.error) throw new Error(resolve(errors[response.error] ?? response.error));
     return response;
   }
 
@@ -63,16 +64,18 @@ export function createActions(client: Client, reportError: (error: string) => vo
     for (const { name, value } of [...operations.values()].reverse()) {
       const row = document.createElement('li');
       const description = document.createElement('span');
-      description.textContent = `${labels[name] ?? name} · ${states[value.state]}`
-        + (value.transferred === undefined ? '' : ` · передано: ${value.transferred}`)
-        + (value.dropped === undefined ? '' : ` · выброшено: ${value.dropped}`)
-        + (value.reason ? ` · ${errors[value.reason] ?? value.reason}` : '');
+      put(description, () => [
+        resolve(labels[name] ?? name), resolve(states[value.state]),
+        value.transferred === undefined ? '' : t('transferred',{n:value.transferred}),
+        value.dropped === undefined ? '' : t('dropped',{n:value.dropped}),
+        value.reason ? resolve(errors[value.reason] ?? value.reason) : ''
+      ].filter(Boolean).join(' · '));
       row.append(description);
       if (session && ['running', 'unknown'].includes(value.state)) {
         const target = session.target;
         const cancel = document.createElement('button');
         cancel.type = 'button';
-        cancel.textContent = 'Отменить';
+        put(cancel,msg('cancel'));
         cancel.className = 'secondary';
         cancel.addEventListener('click', async () => {
           cancel.disabled = true;
@@ -102,7 +105,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
     const response = await minecraftRequest<{ lastAction?: Action | null; error?: string }>(client, {
       port: current.target.port, action_approval: current.approval,
     });
-    if (response.error || !Object.hasOwn(response, 'lastAction')) throw new Error('Мост не подтвердил разрешение инструментов.');
+    if (response.error || !Object.hasOwn(response, 'lastAction')) throw new Error(t('toolDenied'));
     if (session !== current || !response.lastAction) return;
     const action = response.lastAction;
     const fingerprint = JSON.stringify(action);
@@ -114,7 +117,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
     } else if (action.operationId && error === 'tool-outcome-unknown') {
       remember(action.name, { operationId: action.operationId, state: 'unknown' });
     }
-    reportError(error ? `${labels[action.name] ?? action.name}: ${errors[error] ?? error}` : '');
+    reportError(error ? `${resolve(labels[action.name] ?? action.name)} · ${resolve(errors[error] ?? error)}` : '');
   }
 
   async function poll(current: Session) {
@@ -142,7 +145,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
       operations.clear();
       const response = await toolRequest(target.port);
       const tools = response.tools?.filter(tool => tool.enabled && tool.inputSchema.required.includes('botId'));
-      if (!tools?.length) throw new Error('Minecraft не предоставил ни одного инструмента.');
+      if (!tools?.length) throw new Error(t('noTools'));
       const current: Session = {
         target, last: '',
         approval: { id: crypto.randomUUID(), conversation: target.conversation, player: target.player,
@@ -172,13 +175,13 @@ export function createActions(client: Client, reportError: (error: string) => vo
       const results=await Promise.allSettled([clear,...[...operations.values()].map(async ({ name, value }) => {
         if (!['running', 'unknown'].includes(value.state)) return;
         const response = await toolRequest<Operation>(current.target.port, 'cancel_task', { operationId: value.operationId });
-        if (!operation(response.result)) throw new Error('Статус задания неизвестен.');
+        if (!operation(response.result)) throw new Error(t('taskUnknown'));
         remember(name,response.result);
       })]);
       render();
       if (results.some(r=>r.status==='rejected') || [...operations.values()].some(o=>['running','unknown'].includes(o.value.state))) {
         current.timer=setTimeout(()=>void poll(current),2500);
-        throw new Error('Мост не подтвердил остановку. Проверьте задания и повторите отключение.');
+        throw new Error(t('stopError'));
       }
       session=null;
       render();
@@ -203,5 +206,5 @@ function operation(value: unknown): value is Operation {
 }
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : 'Не удалось получить состояние Minecraft.';
+  return error instanceof Error ? error.message : t('statusError');
 }

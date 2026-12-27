@@ -1,7 +1,10 @@
 """Build the pinned upstream Text Roleplay template with External Events on Windows.
 
 Under references/, check out rtwKit at 8def14d in rtwKit-8def14d with
-core.autocrlf=false. Install Rintawa dev.103 using RintawaSetup.exe. Use Git for Windows, Python 3.11+, Node 24 and the
+core.autocrlf=false. Check out martrtr/rintawa at
+083e43a52d410709b41ed0f9190f0bab3da246b6 in references/rintawa-native23
+for the engine WIT. Use that core or a newer build with file-access support
+and set RINTAWA_BINARY when testing a local binary. Use Git for Windows, Python 3.11+, Node 24 and the
 Rust toolchain specified by the kit. Run this script before build.ps1 -Dev.
 """
 import argparse

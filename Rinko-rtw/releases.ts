@@ -5,9 +5,10 @@ export type Offer = {
   id: number; version: string; channel: 'dev' | 'main'; size: number; digest: string;
 };
 type Reply = {
+  warning?: string; retryAt?: number;
   ticket?: number; pending?: boolean; chunk?: string; entries?: Offer[]; received?: number; error?: string;
 };
-export const origins = ['https://api.github.com', 'https://github.com', 'https://release-assets.githubusercontent.com'];
+export const origins = ['https://api.github.com', 'https://github.com', 'https://release-assets.githubusercontent.com', 'https://maven.fabricmc.net'];
 
 async function ask(client: Client, github: Record<string, unknown>) {
   const result = await minecraftRequest<Reply>(client, {port:0, github});
@@ -15,20 +16,22 @@ async function ask(client: Client, github: Record<string, unknown>) {
   return result;
 }
 
-async function wait(client: Client, id?: number, progress?: (n:number) => void) {
+async function wait(client: Client, id?: number, progress?: (n:number) => void, manual = false) {
   try {
-    return await requestRelease(client, id, progress);
+    return await requestRelease(client, id, progress, manual);
   } catch (error) {
     // Retry a transient transport failure once. Never repeat a denied or rate-limited request.
     if (!(error instanceof Error) || error.message !== 'unreachable') throw error;
     await new Promise(resolve => setTimeout(resolve, 1000));
     progress?.(0);
-    return requestRelease(client, id, progress);
+    return requestRelease(client, id, progress, manual);
   }
 }
 
-async function requestRelease(client: Client, id?: number, progress?: (n:number) => void) {
-  const {ticket} = await ask(client, id === undefined ? {op:'list'} : {op:'jar',id});
+async function requestRelease(client: Client, id?: number, progress?: (n:number) => void, manual = false) {
+  const initial = await ask(client, id === undefined ? {op:'list',manual} : {op:'jar',id});
+  if (id === undefined && initial.entries) return {ticket:0, result:initial};
+  const {ticket} = initial;
   if (!ticket) throw Error('unreachable');
   const until = Date.now()+100_000;
   for (;;) {
@@ -40,12 +43,14 @@ async function requestRelease(client: Client, id?: number, progress?: (n:number)
   }
 }
 
-export async function listReleases(client:Client) {
-  const {result} = await wait(client);
+export async function listReleases(client:Client, manual = false) {
+  const {result} = await wait(client, undefined, undefined, manual);
   if (!Array.isArray(result.entries)) throw Error('invalid-response');
-  return result.entries.filter(x => Number.isSafeInteger(x.id) && x.id>0 &&
+  const entries = result.entries.filter(x => Number.isSafeInteger(x.id) &&
+    (x.id>0 || (x.id===0 && !!result.warning && x.version==='0.2.83-hug.12')) &&
     (x.channel==='dev' || x.channel==='main') && /^[0-9][a-zA-Z0-9.+-]{0,47}$/.test(x.version) &&
     Number.isSafeInteger(x.size) && x.size>0 && x.size<=12*1024*1024 && /^sha256:[0-9a-f]{64}$/.test(x.digest));
+  return {entries, warning:result.warning, retryAt:result.retryAt};
 }
 
 export async function readJar(client:Client, asset:Offer, progress:(n:number)=>void) {

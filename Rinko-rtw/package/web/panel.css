@@ -52,15 +52,24 @@ button small { font-size:.82rem; font-weight:500; color:inherit; opacity:.9; whi
 .platform { padding:3px 10px; border-radius:var(--curve); background:var(--soft); color:var(--accent); font-weight:600; font-size:.8rem; }
 #install>.muted { margin:4px 0 15px; }
 #open-installer,#download-jar,#toggle,#skip { width:100%; flex-wrap:wrap; }
-.setup-actions { display:flex; gap:2px; margin-top:12px; }
-.setup-actions button { min-height:46px; }
-#open-installer { border-top-right-radius:6px; border-bottom-right-radius:6px; padding-inline:10px; }
-#save-installer { flex:1 0 auto; }
-#open-installer:not([hidden]) + #save-installer { width:48px; padding:0; border-top-left-radius:6px; border-bottom-left-radius:6px; }
-#open-installer:not([hidden]) + #save-installer span { display:none; }
-#open-note { color:var(--muted); text-align:center; margin:7px 0 13px; font-size:.85rem; overflow-wrap:anywhere; }
-#open-note[data-state=error] { color:var(--error); }
+#open-installer,#install-action { width:100%; margin-top:12px; min-height:44px; }
 #download-jar { margin-top:8px; }
+#setup-panel { padding:12px 0 4px; border-top:1px solid var(--border); margin-top:14px; }
+.folder-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.folder-head strong { font-size:1.05rem; }
+#setup-close { padding:4px 8px; margin-right:-6px; min-height:30px; font-size:.88rem; background:transparent; color:var(--accent); }
+#setup-panel label { display:block; margin-top:10px; }
+#setup-panel select,#new-instance { margin-top:5px; background:var(--surface); }
+#pick-folder { min-height:34px; font-size:.92rem; margin:8px 0 2px; padding:6px 14px; }
+#changes { margin:12px 0; padding:12px 14px; border-radius:15px; background:var(--surface); font-size:.9rem; overflow-wrap:anywhere; }
+#change-path { font-weight:600; }
+#change-list { padding:0; margin:8px 0 0; list-style:none; }
+#change-list li + li { margin-top:5px; }
+#change-list b { color:var(--accent); font-weight:600; }
+#setup-note:not(:empty) { margin:10px 0 4px; overflow-wrap:anywhere; }
+#setup-note[data-state=error] { color:var(--error); }
+#setup-note[data-state=done] { color:var(--rtw-positive,var(--accent)); font-weight:600; }
+#install-progress { margin-top:10px; width:100%; height:6px; accent-color:var(--accent); }
 #download-progress { display:block; width:100%; height:6px; margin-top:12px; accent-color:var(--accent); }
 #download-notice:not(:empty) { overflow-wrap:anywhere; margin-top:10px; color:var(--text); }
 #download-notice[data-state=error],#errors { color:var(--error); }
@@ -75,7 +84,7 @@ button small { font-size:.82rem; font-weight:500; color:inherit; opacity:.9; whi
 .fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:14px; }
 .wide,.check { grid-column:1 / -1; }
 label { display:grid; gap:6px; font-size:.93rem; font-weight:600; min-width:0; }
-select,input[type=number] { width:100%; height:42px; border-radius:var(--rtw-radius-input,16px); padding:0 12px; border:1px solid var(--border); background:var(--background); font-size:1rem; font-weight:450; text-overflow:ellipsis; }
+select,input[type=number],#new-instance { width:100%; height:42px; border-radius:var(--rtw-radius-input,16px); padding:0 12px; border:1px solid var(--border); background:var(--background); font-size:1rem; font-weight:450; text-overflow:ellipsis; }
 .release-head { display:flex; align-items:center; justify-content:space-between; margin:-5px 0 5px; }
 #check-releases { min-height:30px; color:var(--accent); background:transparent; padding:4px 8px; margin-right:-5px; font-size:.86rem; gap:5px; }
 #check-releases:hover:enabled { background:var(--soft); }

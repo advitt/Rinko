@@ -2,7 +2,7 @@ param([switch]$InitializeOnly, [switch]$WindowsSetup = $true, [string]$ProfilePa
 
 $ErrorActionPreference = 'Stop'
 $references = Join-Path $PSScriptRoot '..\references'
-$core = Join-Path $references 'rintawa-c0b9bbe\target\release\rintawa.exe'
+$core = Join-Path $references 'rintawa-native23\target\app-dev\rintawa.exe'
 $packages = Join-Path $references 'rtwKit-8def14d\native-dev-artifacts'
 $template = Join-Path $PSScriptRoot 'build\dev\text-roleplay-minecraft-dev.rtw'
 $profile = Join-Path $PSScriptRoot 'build\dev\home-8def14d'
@@ -12,7 +12,7 @@ if ($WindowsSetup) {
     $profile = Join-Path $PSScriptRoot 'build\dev\home-windows-8def14d'
 }
 if ($env:RINTAWA_BINARY) { $core = $env:RINTAWA_BINARY }
-if (!(Test-Path -LiteralPath $core)) { throw "Install Rintawa dev.103 or set RINTAWA_BINARY. Missing $core" }
+if (!(Test-Path -LiteralPath $core)) { throw "Install Rintawa with file-access support (083e43a or later) or set RINTAWA_BINARY. Missing $core" }
 if ($bundled) {
     $packages = Join-Path $PSScriptRoot 'rtwKit'
     $template = Join-Path $PSScriptRoot 'text-roleplay-minecraft-dev.rtw'
@@ -97,21 +97,6 @@ if (!(Test-Path $marker)) {
 if ($InitializeOnly) {
     Invoke-Core run --once
 } else {
-    # The desktop integration is optional. Only the verified setup belonging to
-    # this kit may respond, and only for the lifetime of this launch script.
-    if ($bundled -and $WindowsSetup) {
-        try {
-            $exe = Join-Path $PSScriptRoot 'Rinko-Setup.exe'
-            $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SHA256SUMS')
-            $match = @($manifest | Where-Object { $_ -match '^[0-9a-f]{64}  Rinko-Setup\.exe$' })
-            if ($match.Count -ne 1 -or (Get-RinkoFileDigest $exe) -ne $match[0].Substring(0,64)) {
-                throw 'Installer checksum mismatch.'
-            }
-            Start-Process -FilePath $exe -WorkingDirectory $PSScriptRoot -ArgumentList @('--panel', "$PID") -WindowStyle Hidden
-        } catch {
-            Write-Warning "Could not start the Rinko installer. The offline ZIP is still available. $_"
-        }
-    }
     & $core --home $profile run
     exit $LASTEXITCODE
 }
