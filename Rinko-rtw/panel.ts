@@ -93,10 +93,20 @@ async function startPanel() {
     skip.hidden=!sync.blocked;
   });
   skip.onclick=async()=>{
-    skip.disabled=true;
-    try { await sync.skip(); }
-    catch (error) { report('chat',message(error)); }
-    finally { skip.disabled=false; }
+    if(busy)return;
+    busy=true;
+    ++discovery;
+    render();
+    try {
+      await sync.skip(port.valueAsNumber,game?.serverId);
+      report('connection','');
+      report('chat','');
+    } catch (error) {
+      report('chat',message(error));
+    } finally {
+      busy=false;
+      render();
+    }
   };
   const actions = createActions(client, error => report('tools', error), error => report('poll', error));
   const chats = new DomainClient(client, 'rintawa/chat/v1');
@@ -174,7 +184,12 @@ async function startPanel() {
     reactions.checked = !chatOnly && sync.reactionsEnabled;
     motion.disabled = reactions.disabled = picking || chatOnly;
     port.disabled = remember.disabled = picking;
-    toggle.disabled = busy || actorLoading || (!running && !permission && !empty && !ready);
+    const pending=game && !running ? sync.pendingChat(port.valueAsNumber,game.serverId) : undefined;
+    const title=pending && rows.find(row=>row.id===pending)?.conversation.title;
+    report('previous',pending ? title ? msg('checkPrevious',{chat:title}) : msg('checkResult') : '');
+    skip.hidden=running ? !sync.blocked : !pending;
+    skip.disabled=busy;
+    toggle.disabled = busy || actorLoading || !!pending || (!running && !permission && !empty && !ready);
     toggle.classList.toggle('secondary', running);
     put(toggle, stoppingFailed ? msg('retryDisconnect') : running ? msg('disconnect') : permission ? msg('allowMinecraft') :
       !game ? msg('checkConnection') : empty ? msg('checkAgain') : msg('connect'));

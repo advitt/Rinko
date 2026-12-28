@@ -23,8 +23,8 @@ sealed partial class Installer {
     readonly TextBox nameBox, location;
     readonly CheckBox confirm;
     readonly string source, app;
-    readonly string[] palette;
-    readonly bool preferDark;
+    string[] palette;
+    bool preferDark;
     bool creating, dark, updating;
     int reviewId;
     Setup.Plan plan;
@@ -60,6 +60,18 @@ sealed partial class Installer {
         var brush=new SolidColorBrush(color);
         brush.Freeze();
         return brush;
+    }
+    internal void RestoreWindow(string colors) {
+        bool night;
+        var next=ParseColors(colors,out night);
+        if(next!=null) {
+            palette=next;
+            preferDark=night;
+            SetTheme(night);
+        }
+        if (Shell.WindowState==WindowState.Minimized) Shell.WindowState=WindowState.Normal;
+        Shell.Show();
+        Shell.Activate();
     }
     internal void SetTheme(bool night) {
         dark=night;

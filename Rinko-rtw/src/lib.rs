@@ -109,7 +109,17 @@ struct Check {
     #[cfg(feature = "dev")]
     install: Option<install::Operation>,
     #[cfg(feature = "dev")]
+    open_installer: Option<InstallerRequest>,
+    #[cfg(feature = "dev")]
     github: Option<releases::Operation>,
+}
+
+#[cfg(feature = "dev")]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct InstallerRequest {
+    version: String,
+    colors: String,
 }
 
 #[derive(Deserialize)]
@@ -126,6 +136,8 @@ enum Kind {
     Chat,
     Inbox,
     Tools,
+    #[cfg(feature = "dev")]
+    Installer,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -416,8 +428,22 @@ impl State {
         }) {
             return Err("invalid-inbox-binding");
         }
-        // The panel can only ask the local Windows kit to show its own window.
-        // No command, file path, installation target or arbitrary URL crosses this boundary.
+        // The running desktop installer can only restore its own window.
+        // No command, path, installation plan or URL crosses this boundary.
+        #[cfg(feature = "dev")]
+        if let Some(open) = check.open_installer {
+            if check.port != 18765 || open.version.len() > 48
+                || !open.version.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                || !open.version.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+                || (!open.colors.is_empty() && open.colors.len() != 88)
+                || !open.colors.bytes().all(|b| b.is_ascii_hexdigit() || b"RL|".contains(&b))
+                || check.chat.is_some() || check.inbox.is_some() || check.tools.is_some() || check.inbox_binding.is_some()
+            {
+                return Err("invalid-request");
+            }
+            let body=serde_json::to_vec(&open).map_err(|_|"invalid-request")?;
+            return self.send(query,check.port,Kind::Installer,"open-installer",body,None);
+        }
         let (kind, path, body) = match (check.chat, check.inbox, check.tools) {
             (Some(chat), None, None) => (Kind::Chat, "chat", chat.to_string().into_bytes()),
             (None, Some(player), None) => (
@@ -523,6 +549,14 @@ impl Probe {
     }
 
     fn decode(&self) -> Result<serde_json::Value, &'static str> {
+        #[cfg(feature = "dev")]
+        if matches!(self.kind, Kind::Installer) {
+            return match self.status {
+                Some(200) if self.body == b"rinko-setup-opened" => Ok(serde_json::json!({"opened":true})),
+                Some(409 | 422) => Err("installer-version"),
+                _ => Err("installer-unavailable"),
+            };
+        }
         if self.status == Some(503) {
             return Err("unreachable");
         }

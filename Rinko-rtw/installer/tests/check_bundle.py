@@ -1,0 +1,38 @@
+"""Check the exact desktop downloads from a built Rinko extension and template."""
+import base64
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import subprocess
+import sys
+from zipfile import ZipFile
+
+
+def check(extension, template, windows, linux):
+    with ZipFile(template) as world, ZipFile(extension) as panel:
+        assert world.testzip() is None and panel.testzip() is None
+        assert world.read("extensions/minecraft.rtw") == extension.read_bytes()
+        html = panel.read("web/index.html")
+        assert b'__SETUP_VERSION__' not in html and b'id="launch-installer"' in html
+        for platform, path, magic in (("windows", windows, b"MZ"), ("linux", linux, b"PK")):
+            module = panel.read(f"web/{platform}-installer.js")
+            # Parse the JavaScript without running it. Catch broken module syntax
+            # even if the embedded bytes have the correct checksum.
+            subprocess.run(["node", "--input-type=module", "--check"], input=module, check=True)
+            assert module.startswith(b"export default ") and module.endswith(b";\n")
+            payload = json.loads(module[len(b"export default "):-2])
+            binary = base64.b64decode(payload["base64"], validate=True)
+            assert binary.startswith(magic) and binary == path.read_bytes()
+            assert len(binary) == payload["size"]
+            assert "sha256:" + sha256(binary).hexdigest() == payload["digest"]
+            if platform == "linux":
+                with ZipFile(BytesIO(binary)) as app:
+                    assert app.testzip() is None
+                    assert b"Main-Class: rinko.Installer" in app.read("META-INF/MANIFEST.MF")
+                    assert "rinko/Installer.class" in app.namelist()
+            print(platform, len(binary), payload["digest"])
+
+
+if __name__ == "__main__":
+    check(*(Path(arg) for arg in sys.argv[1:]))

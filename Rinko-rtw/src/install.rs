@@ -137,65 +137,343 @@ struct Target {
     path: String,
     mode: Mode,
     instance: String,
+    launcher: &'static str,
+    marker: Option<&'static str>,
+    official: Option<Official>,
+    compatible: bool,
 }
 impl Target {
     fn pack(&self) -> bool {
         matches!(self.mode, Mode::Modrinth | Mode::Curse)
     }
     fn view(&self) -> Value {
-        json!({"title":self.title,"mode":self.mode,"create":self.mode!=Mode::Existing,"archive":self.pack()})
+        json!({"title":self.title,"mode":self.mode,"create":self.mode!=Mode::Existing,
+            "archive":self.pack(),"launcher":self.launcher,"compatible":self.compatible,"path":self.path})
     }
 }
+
+// Only inspect fixed filenames inside the host grant. Profile paths (including
+// Minecraft Launcher's absolute gameDir) are never used as file authority.
+const PROFILES: [(&str, &str); 4] = [
+    ("mmc-pack.json", "prism"),
+    ("minecraftinstance.json", "curse"),
+    ("profile.json", "modrinth"),
+    ("instance.json", "at"),
+];
+fn marker(root: &str, base: &str) -> Option<(&'static str, &'static str)> {
+    PROFILES
+        .into_iter()
+        .find(|(file, _)| fs::metadata(root, &join(base, file)).is_ok())
+}
+fn profile_bytes(root: &str, path: &str) -> Result<Vec<u8>> {
+    let size = fs::metadata(root, path).map_err(reason)?.size;
+    if size == 0 || size > 2 * 1024 * 1024 {
+        return Err("incompatible");
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    while (bytes.len() as u64) < size {
+        let chunk = fs::read_at(
+            root,
+            path,
+            bytes.len() as u64,
+            (size - bytes.len() as u64).min(BLOCK as u64) as u32,
+        )
+        .map_err(reason)?;
+        if chunk.is_empty() {
+            return Err("changed");
+        }
+        bytes.extend(chunk);
+    }
+    Ok(bytes)
+}
+fn display_name(name: &str) -> Option<String> {
+    let text = name.trim();
+    (!text.is_empty() && !text.chars().any(char::is_control))
+        .then(|| text.chars().take(96).collect())
+}
+fn profile_title(launcher: &str, doc: &Value) -> Option<String> {
+    let title = if launcher == "at" {
+        &doc["launcher"]["name"]
+    } else {
+        &doc["name"]
+    };
+    title.as_str().and_then(display_name)
+}
+fn check_profile(launcher: &str, doc: &Value) -> Result<()> {
+    let text = |key: &str| doc[key].as_str();
+    let (mc, loader) = match launcher {
+        "prism" => return check_pack(doc),
+        "modrinth" => {
+            if text("loader").is_some_and(|s| !s.eq_ignore_ascii_case("fabric")) {
+                return Err("incompatible");
+            }
+            (text("game_version"), text("loader_version"))
+        }
+        "curse" => {
+            let base = &doc["baseModLoader"];
+            let name = base["name"].as_str().unwrap_or("");
+            let fabric = name
+                .split('-')
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case("fabric"));
+            if !base.is_null() && base["type"] != 4 && !fabric {
+                return Err("incompatible");
+            }
+            (
+                text("gameVersion").or(base["minecraftVersion"].as_str()),
+                base["forgeVersion"]
+                    .as_str()
+                    .or_else(|| name.split('-').nth(1)),
+            )
+        }
+        "at" => {
+            let loader = doc["libraries"].as_array().and_then(|libs| {
+                libs.iter().find_map(|l| {
+                    l["name"]
+                        .as_str()?
+                        .strip_prefix("net.fabricmc:fabric-loader:")
+                })
+            });
+            if doc["libraries"].is_array() && loader.is_none() {
+                return Err("incompatible");
+            }
+            (text("inheritsFrom").or(text("id")), loader)
+        }
+        _ => return Ok(()),
+    };
+    if mc.is_some_and(|v| v != MC) || loader.is_some_and(|v| !valid_loader(v)) {
+        return Err("incompatible");
+    }
+    Ok(())
+}
+// Named Minecraft Launcher installations often share .minecraft/mods. Never
+// resolve gameDir against the machine: custom locations need their own grant.
+const LAUNCH_FILES: [&str; 2] = [
+    "launcher_profiles.json",
+    "launcher_profiles_microsoft_store.json",
+];
+#[derive(Clone)]
+struct Official {
+    file: &'static str,
+    key: String,
+    version: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Installation {
+    name: Option<String>,
+    last_version_id: Option<String>,
+    game_dir: Option<String>,
+}
+fn official_profiles(bytes: &[u8]) -> Vec<(String, String, String)> {
+    #[derive(Deserialize)]
+    struct Config {
+        profiles: std::collections::BTreeMap<String, Installation>,
+    }
+    let Ok(doc) = serde_json::from_slice::<Config>(bytes) else {
+        return vec![];
+    };
+    doc.profiles
+        .into_iter()
+        .filter_map(|(key, item)| {
+            if item.game_dir.is_some_and(|path| !path.trim().is_empty()) {
+                return None;
+            }
+            let version = item.last_version_id?;
+            if !version.starts_with("fabric-loader-") {
+                return None;
+            }
+            let name = display_name(item.name.as_deref().unwrap_or(""))
+                .or_else(|| display_name(&version))?;
+            Some((key, name, version))
+        })
+        .collect()
+}
+fn official_compatible(version: &str) -> bool {
+    version
+        .strip_prefix("fabric-loader-")
+        .and_then(|s| s.split_once('-'))
+        .is_some_and(|(loader, mc)| mc == MC && valid_loader(loader))
+}
+fn shared_profiles(root: &str, base: &str) -> Vec<Target> {
+    let mut items = vec![];
+    for file in LAUNCH_FILES {
+        let Ok(data) = profile_bytes(root, &join(base, file)) else {
+            continue;
+        };
+        for (key, name, version) in official_profiles(&data) {
+            items.push(Target {
+                title: format!("{name} · .minecraft/mods"),
+                path: join(base, "mods"),
+                mode: Mode::Existing,
+                instance: base.into(),
+                launcher: "minecraft",
+                marker: None,
+                compatible: official_compatible(&version),
+                official: Some(Official { file, key, version }),
+            });
+        }
+    }
+    items
+}
+fn inspect(
+    root: &str,
+    base: &str,
+    hint: &'static str,
+    source: Option<(&'static str, &'static str)>,
+) -> (&'static str, Option<String>, Result<()>) {
+    let Some((file, launcher)) = source else {
+        return (hint, None, Ok(()));
+    };
+    let parsed = profile_bytes(root, &join(base, file))
+        .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| "incompatible"));
+    let doc = match parsed {
+        Ok(doc) if doc.is_object() => doc,
+        _ => return (launcher, None, Err("incompatible")),
+    };
+    let name = if launcher == "prism" {
+        profile_bytes(root, &join(base, "instance.cfg"))
+            .ok()
+            .and_then(|cfg| {
+                String::from_utf8_lossy(&cfg)
+                    .lines()
+                    .find_map(|line| display_name(line.strip_prefix("name=")?))
+            })
+    } else {
+        profile_title(launcher, &doc)
+    };
+    (launcher, name, check_profile(launcher, &doc))
+}
+fn check_instance(root: &str, target: &Target) -> Result<()> {
+    if !target.compatible {
+        return Err("incompatible");
+    }
+    if let Some(install) = &target.official {
+        let data = profile_bytes(root, &join(&target.instance, install.file))?;
+        if !official_profiles(&data)
+            .into_iter()
+            .any(|(key, _, version)| key == install.key && version == install.version)
+        {
+            return Err("changed");
+        }
+    }
+    let source = marker(root, &target.instance);
+    if source.map(|p| p.0) != target.marker {
+        return Err("changed");
+    }
+    let (launcher, _, status) = inspect(root, &target.instance, "", source);
+    status?;
+    if !launcher.is_empty() && launcher != target.launcher {
+        return Err("changed");
+    }
+    Ok(())
+}
+
 fn discover(root: &str) -> Result<Vec<Target>> {
     let label = root_label(root)?;
     let mut result = Vec::new();
-    let mut add = |title: String, path: String, instance: String| {
+    let mut add = |title: String, path: String, instance: String, hint: &'static str| {
         if !result.iter().any(|t: &Target| t.path == path) {
+            let source = marker(root, &instance);
+            if source.is_none() && hint == "minecraft" {
+                let named = shared_profiles(root, &instance);
+                if !named.is_empty() {
+                    result.extend(named);
+                    return;
+                }
+            }
+            let (launcher, name, status) = inspect(root, &instance, hint, source);
             result.push(Target {
-                title,
+                title: name.unwrap_or(title),
                 path,
+                marker: source.map(|p| p.0),
+                official: None,
                 instance,
+                launcher,
+                compatible: status.is_ok(),
                 mode: Mode::Existing,
             });
         }
     };
     if label.eq_ignore_ascii_case("mods") {
-        add(label, "".into(), "".into());
+        add(label, "".into(), "".into(), "");
         return Ok(result);
     }
     let game = |base: &str| {
-        [".minecraft", "minecraft"]
+        [".minecraft", "minecraft", "instance"]
             .into_iter()
             .map(|s| join(base, s))
-            .find(|s| dir(root, s))
+            .find(|s| dir(root, s) && !dir(root, &join(s, "Instances")))
     };
     let container = ["instances", "profiles", "installations"]
         .iter()
         .any(|n| label.eq_ignore_ascii_case(n));
-    let bases = [
+    let mut parents = vec![];
+    for base in [
         "instances",
         "Instances",
         "profiles",
         "Profiles",
         "installations",
-    ];
-    let mut parents = vec![];
-    for base in bases {
+        "minecraft/Instances",
+    ] {
         if dir(root, base) && !parents.iter().any(|n: &&str| n.eq_ignore_ascii_case(base)) {
             parents.push(base);
         }
     }
-    let direct =
-        dir(root, "mods") || label == ".minecraft" || label == "minecraft" || dir(root, "saves");
-    if direct {
-        add(label.clone(), "mods".into(), "".into());
+    let lower = label.to_ascii_lowercase();
+    let hint = if lower.contains("gdlauncher") {
+        "gd"
+    } else if lower == ".ftba" || lower == "ftb" {
+        "ftb"
+    } else if lower.contains("curseforge") {
+        "curse"
+    } else if lower.contains("atlauncher") {
+        "at"
+    } else if lower.contains("modrinth") || lower == "profiles" {
+        "modrinth"
+    } else if lower.contains("prism") || lower.contains("multimc") {
+        "prism"
+    } else if lower.contains("tlegacy") || fs::metadata(root, "legacy.properties").is_ok() {
+        "legacy"
+    } else if lower == ".minecraft" || LAUNCH_FILES.iter().any(|f| fs::metadata(root, f).is_ok()) {
+        "minecraft"
+    } else {
+        ""
+    };
+    let profile = marker(root, "");
+    let direct = dir(root, "mods")
+        || hint == "minecraft"
+        || lower == ".minecraft"
+        || (lower == "minecraft" && parents.is_empty())
+        || dir(root, "saves")
+        || profile.is_some_and(|(_, kind)| kind != "prism");
+    let sub = game("");
+    if let Some(sub) = &sub {
+        let kind = if hint.is_empty() && sub == "instance" {
+            "nested"
+        } else if hint.is_empty()
+            && sub == ".minecraft"
+            && LAUNCH_FILES
+                .iter()
+                .any(|f| fs::metadata(root, &join(sub, f)).is_ok())
+        {
+            "minecraft"
+        } else {
+            hint
+        };
+        let base = if kind == "minecraft" {
+            sub.as_str()
+        } else {
+            ""
+        };
+        add(label.clone(), join(sub, "mods"), base.into(), kind);
+    } else if profile.is_some_and(|(_, kind)| kind == "prism") {
+        add(label.clone(), ".minecraft/mods".into(), "".into(), "prism");
+    } else if direct {
+        add(label.clone(), "mods".into(), "".into(), hint);
     }
-    if let Some(sub) = game("") {
-        add(format!("{label} / {sub}"), join(&sub, "mods"), "".into());
-    } else if meta(root, "mmc-pack.json")?.is_some() {
-        add(label.clone(), ".minecraft/mods".into(), "".into());
-    }
-    if container || (parents.is_empty() && !direct) {
+    if container || (parents.is_empty() && !direct && sub.is_none() && profile.is_none()) {
         parents.push("")
     }
     for base in &parents {
@@ -203,22 +481,39 @@ fn discover(root: &str) -> Result<Vec<Target>> {
         if children.len() > 512 {
             return Err("too-many");
         }
+        let kind = if base.eq_ignore_ascii_case("profiles") {
+            "modrinth"
+        } else if *base == "minecraft/Instances" {
+            "curse"
+        } else {
+            hint
+        };
         for child in children {
             let path = join(base, &child);
             if !dir(root, &path) || child == "rinko-backups" {
                 continue;
             }
-            let sub = game(&path).or_else(|| {
-                if dir(root, &join(&path, "mods")) || dir(root, &join(&path, "saves")) {
-                    Some(path.clone())
-                } else if fs::metadata(root, &join(&path, "mmc-pack.json")).is_ok() {
-                    Some(join(&path, ".minecraft"))
+            if let Some(sub) = game(&path) {
+                let kind = if kind.is_empty() {
+                    if sub.ends_with("/instance") {
+                        "nested"
+                    } else {
+                        "prism"
+                    }
                 } else {
-                    None
-                }
-            });
-            if let Some(game) = sub {
-                add(child, join(&game, "mods"), path);
+                    kind
+                };
+                add(child, join(&sub, "mods"), path, kind);
+            } else if dir(root, &join(&path, "mods"))
+                || dir(root, &join(&path, "saves"))
+                || marker(root, &path).is_some()
+            {
+                let mods = if fs::metadata(root, &join(&path, "mmc-pack.json")).is_ok() {
+                    ".minecraft/mods"
+                } else {
+                    "mods"
+                };
+                add(child, join(&path, mods), path, kind);
             }
         }
     }
@@ -226,7 +521,11 @@ fn discover(root: &str) -> Result<Vec<Target>> {
         result.push(Target {
             title: format!("{label} / mods"),
             path: "mods".into(),
-            instance: String::new(),
+            instance: "".into(),
+            launcher: hint,
+            marker: None,
+            official: None,
+            compatible: true,
             mode: Mode::Existing,
         });
     }
@@ -238,28 +537,36 @@ fn discover(root: &str) -> Result<Vec<Target>> {
     if result.len() > 256 {
         return Err("too-many");
     }
+    let hint = if result.is_empty() && hint.is_empty() && (lower == "instances" || !base.is_empty())
+    {
+        "prism"
+    } else {
+        hint
+    };
     for mode in [Mode::Prism, Mode::Folder, Mode::Modrinth, Mode::Curse] {
         result.push(Target {
             title: String::new(),
             path: base.into(),
             mode,
             instance: "".into(),
+            launcher: hint,
+            marker: None,
+            official: None,
+            compatible: true,
         });
     }
     Ok(result)
 }
 
-fn check_instance(root: &str, base: &str) -> Result<()> {
-    let path = join(base, "mmc-pack.json");
-    let Some(info) = meta(root, &path)? else {
-        return Ok(());
+fn valid_loader(loader: &str) -> bool {
+    let Ok(nums) = loader
+        .split('.')
+        .map(str::parse::<u32>)
+        .collect::<std::result::Result<Vec<_>, _>>()
+    else {
+        return false;
     };
-    if info.size > 262144 || info.size == 0 {
-        return Err("incompatible");
-    }
-    let b = fs::read_at(root, &path, 0, info.size as u32).map_err(reason)?;
-    let info: Value = serde_json::from_slice(&b).map_err(|_| "incompatible")?;
-    check_pack(&info)
+    nums.len() == 3 && nums.as_slice() >= &[0u32, 16, 7][..]
 }
 fn check_pack(info: &Value) -> Result<()> {
     let rows = info["components"].as_array().ok_or("incompatible")?;
@@ -269,12 +576,7 @@ fn check_pack(info: &Value) -> Result<()> {
             .and_then(|v| v["version"].as_str())
     };
     let loader = ver("net.fabricmc.fabric-loader").ok_or("incompatible")?;
-    let nums = loader
-        .split('.')
-        .map(str::parse::<u32>)
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|_| "incompatible")?;
-    if ver("net.minecraft") != Some(MC) || nums.as_slice() < &[0u32, 16, 7][..] {
+    if ver("net.minecraft") != Some(MC) || !valid_loader(loader) {
         return Err("incompatible");
     }
     Ok(())
@@ -407,7 +709,7 @@ impl Plan {
         let mut mods = dest.clone();
         let mut stamps = vec![];
         if target.mode == Mode::Existing {
-            check_instance(&root, &target.instance)?;
+            check_instance(&root, &target)?;
             stamps = snapshot(&root, &mods)?;
         } else {
             if !valid_name(&name) {
@@ -520,7 +822,7 @@ impl Plan {
         if self.target.mode != Mode::Existing {
             return vacant(&self.root, &self.dest);
         }
-        check_instance(&self.root, &self.target.instance)?;
+        check_instance(&self.root, &self.target)?;
         if snapshot(&self.root, &self.mods)? != self.stamps {
             return Err("changed");
         }
@@ -685,8 +987,7 @@ impl Transaction<'_> {
 #[derive(Default)]
 pub struct Installer {
     ticket: u32,
-    root: String,
-    targets: Vec<Target>,
+    targets: std::collections::BTreeMap<String, Vec<Target>>,
     picking: bool,
     plan: Option<Plan>,
     status: Value,
@@ -714,6 +1015,8 @@ impl Installer {
         }
         match op {
             Operation::Roots => {
+                self.targets.clear();
+                self.plan = None;
                 let roots: Vec<_> = fs::roots()
                     .map_err(reason)?
                     .into_iter()
@@ -740,9 +1043,11 @@ impl Installer {
             }
             Operation::Targets { root } => {
                 self.plan = None;
-                self.targets = discover(&root)?;
-                self.root = root;
-                Ok(json!({"targets":self.targets.iter().map(Target::view).collect::<Vec<_>>()}))
+                self.targets.remove(&root);
+                let rows = discover(&root)?;
+                let view = json!({"targets":rows.iter().map(Target::view).collect::<Vec<_>>()});
+                self.targets.insert(root, rows);
+                Ok(view)
             }
             Operation::Preview {
                 root,
@@ -751,10 +1056,12 @@ impl Installer {
                 name,
             } => {
                 self.plan = None;
-                if root != self.root {
-                    return Err("stale");
-                }
-                let selected = self.targets.get(target).ok_or("stale")?.clone();
+                let selected = self
+                    .targets
+                    .get(&root)
+                    .and_then(|rows| rows.get(target))
+                    .ok_or("stale")?
+                    .clone();
                 self.plan = Some(Plan::new(root, selected, name, catalog.selected(id)?)?);
                 self.ticket = self.ticket.wrapping_add(1).max(1);
                 self.status = json!({"phase":"scan"});
@@ -860,6 +1167,40 @@ mod tests {
         ] {
             assert_eq!(check_pack(&json!({"components":[{"uid":"net.minecraft","version":mc},{"uid":"net.fabricmc.fabric-loader","version":loader}]})).is_ok(),ok);
         }
+    }
+    #[test]
+    fn shared_minecraft_profiles() {
+        let data = json!({"profiles":{
+            "classic":{"name":"Ринко", "lastVersionId":"fabric-loader-0.16.7-1.21.1"},
+            "outside":{"name":"Other game","gameDir":"C:/Other Game","lastVersionId":"fabric-loader-0.16.7-1.21.1"},
+            "normal":{"lastVersionId":"latest-release"}
+        }});
+        let rows = official_profiles(&serde_json::to_vec(&data).unwrap());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1, "Ринко");
+        assert!(official_compatible(&rows[0].2));
+        assert!(!official_compatible("fabric-loader-0.16.6-1.21.1"));
+        assert!(!official_compatible("fabric-loader-0.16.10-1.21.5"));
+    }
+    #[test]
+    fn launcher_metadata() {
+        let m = json!({"name":"Поляна","game_version":"1.21.1","loader":"fabric","loader_version":"0.16.14"});
+        assert_eq!(profile_title("modrinth", &m).as_deref(), Some("Поляна"));
+        assert!(check_profile("modrinth", &m).is_ok());
+        assert!(check_profile("modrinth", &json!({"loader":"quilt"})).is_err());
+        assert!(check_profile("modrinth", &json!({"game_version":"1.21.4"})).is_err());
+        assert!(
+            check_profile(
+                "curse",
+                &json!({"gameVersion":"1.21.1","baseModLoader":{"name":"fabric-0.16.9-1.21.1"}})
+            )
+            .is_ok()
+        );
+        assert!(check_profile("curse", &json!({"baseModLoader":{"name":"forge-55"}})).is_err());
+        let at = json!({"launcher":{"name":"AT world"},"inheritsFrom":"1.21.1","libraries":[{"name":"net.fabricmc:fabric-loader:0.16.7"}]});
+        assert_eq!(profile_title("at", &at).as_deref(), Some("AT world"));
+        assert!(check_profile("at", &at).is_ok());
+        assert!(check_profile("at", &json!({"libraries":[]})).is_err());
     }
     #[test]
     fn check_mod_and_dependency_id() {

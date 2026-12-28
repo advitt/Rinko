@@ -24,16 +24,23 @@ The original integration code in Rinko-rtw/ is distributed under version 3
 of the GNU General Public License only. See Rinko-rtw/package/LICENSE.
 Upstream files and patch contexts remain under their original terms.
 The dev build modifies the narrative policy and chat UI from rtwKit and
-adds the Minecraft bridge and external events support. The Windows patch
-changes Rintawa Core file handling. These changes are part of the Rinko
-integration by advitt, December 2026.
+adds the Minecraft bridge and external events support. The dev.107 build uses the upstream Core
+binary. The Windows template build patch is applied to rtwKit's Python
+scripts during packaging. The older Core patch remains in the repository
+for historical builds.
 
-* Rintawa Core https://github.com/martrtr/rintawa/tree/c0b9bbefbedabc6d74287894e0cf62efaaa1d549
-* rtwKit https://github.com/martrtr/rtwKit/tree/81ffdcb6d4290bc94e35dc9de90b8eb5d5f3e98b
+* Rintawa Core https://github.com/martrtr/rintawa/tree/3190d11e95bbc171c49cc22c75a557fbd9cfe1a4
+* Rintawa WIT https://github.com/martrtr/rintawa/tree/083e43a52d410709b41ed0f9190f0bab3da246b6
+* rtwKit https://github.com/martrtr/rtwKit/tree/fc5566e8b3d58702ad111dd8eb95d5af8c0fdce8
 
 The later-version option above does not extend to GPL-3.0-only components.
 
 ## External software
+
+* The Linux installer includes Gson 2.11.0 and FlatLaf 3.6.2 (Apache-2.0).
+  Its JAR contains META-INF/NOTICE and META-INF/LICENSE-APACHE-2.0.
+  Sources are available at https://github.com/google/gson and
+  https://github.com/JFormDesigner/FlatLaf.
 
 * Gradle wrapper (Apache-2.0). See Rinko/gradle/wrapper/GRADLE-LICENSE.txt
 and GRADLE-NOTICE.txt for the Gradle distribution terms and notices.

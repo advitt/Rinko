@@ -1,9 +1,9 @@
 import {readFileSync} from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import react from '../references/rtwKit-8def14d/node_modules/@vitejs/plugin-react/dist/index.js';
+import react from '../references/rtwKit-fc5566e/node_modules/@vitejs/plugin-react/dist/index.js';
 
 const profile = JSON.parse(readFileSync(new URL('./dev-profile.json', import.meta.url), 'utf8'));
-const chat = new URL('../references/rtwKit-8def14d/packages/chat/', import.meta.url);
+const chat = new URL('../references/rtwKit-fc5566e/packages/chat/', import.meta.url);
 const entry = fileURLToPath(new URL('src/main.tsx', chat)).replaceAll('\\', '/');
 const marker = '  const selectedConversation = conversation ?? rows.find(row => row.id === selected)?.conversation ?? null;';
 
@@ -26,8 +26,8 @@ export default {
         if (source.split(before).length !== 2) throw new Error('Chat hook changed: ' + before);
         source = source.replace(before, after);
       }
-      patch('recovery?: string, resume?: Resume, requestedSubject?:string) => {',
-            'recovery?: string, resume?: Resume, requestedSubject?:string, fromComposer = false) => {');
+      patch('recovery?: ExecutionReference, resume?: Resume, requestedSubject?:string) => {',
+            'recovery?: ExecutionReference, resume?: Resume, requestedSubject?:string, fromComposer = false) => {');
       patch('await sendTurn(selected,ids[0]);','await generate(selected,ids[0],undefined,undefined,nextSpeaker?.actorId,true);');
       patch("      const bindings: ReplyBindings =", `      let minecraftActor: string | undefined;
       if (!requestedSubject && fromComposer && userMessageId && bridge.current &&

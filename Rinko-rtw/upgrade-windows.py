@@ -14,13 +14,13 @@ from contextlib import closing
 from chat_admission import upgrade_chat
 
 root = Path(__file__).resolve().parent
-kit = root.parent / "references/rtwKit-8def14d"
+kit = root.parent / "references/rtwKit-fc5566e"
 artifacts = kit / "native-dev-artifacts"
 build = root / "build/dev"
 source = build / "home-windows-e4912ac"
 if not (source / ".minecraft-world").is_file():
     source = build / "home-windows-motion"
-destination = build / "home-windows-8def14d"
+destination = build / "home-windows-fc5566e"
 template = build / "text-roleplay-minecraft-dev.rtw"
 core = Path(os.environ.get("RINTAWA_BINARY") or Path(os.environ["LOCALAPPDATA"]) / "Programs/Rintawa/rintawa.exe").resolve()
 

@@ -64,7 +64,7 @@ def check():
     import re
     online = (here / "Online.cs").read_text(encoding="utf-8")
     default = re.search(r'DefaultVersion="([^"]+)"', online)[1].removeprefix("0.2.83-")
-    assert "Установщик · " + default + "</span>" in (here.parent / "package/web/index.html").read_text(encoding="utf-8")
+    assert default in (here.parent / "locales/ru.json").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(dir=build) as temp:
         root = Path(temp)
         props = (here.parent.parent / "Rinko/gradle.properties").read_text().splitlines()

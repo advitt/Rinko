@@ -3,20 +3,20 @@ param([switch]$InitializeOnly, [switch]$WindowsSetup = $true, [string]$ProfilePa
 $ErrorActionPreference = 'Stop'
 $references = Join-Path $PSScriptRoot '..\references'
 $core = Join-Path $references 'rintawa-native23\target\app-dev\rintawa.exe'
-$packages = Join-Path $references 'rtwKit-8def14d\native-dev-artifacts'
+$packages = Join-Path $references 'rtwKit-fc5566e\native-dev-artifacts'
 $template = Join-Path $PSScriptRoot 'build\dev\text-roleplay-minecraft-dev.rtw'
-$profile = Join-Path $PSScriptRoot 'build\dev\home-8def14d'
+$profile = Join-Path $PSScriptRoot 'build\dev\home-fc5566e'
 $bundled = Test-Path -LiteralPath (Join-Path $PSScriptRoot 'rtwKit\web-runtime.rtw')
 if ($WindowsSetup) {
     $core = Join-Path $env:LOCALAPPDATA 'Programs\Rintawa\rintawa.exe'
-    $profile = Join-Path $PSScriptRoot 'build\dev\home-windows-8def14d'
+    $profile = Join-Path $PSScriptRoot 'build\dev\home-windows-fc5566e'
 }
 if ($env:RINTAWA_BINARY) { $core = $env:RINTAWA_BINARY }
-if (!(Test-Path -LiteralPath $core)) { throw "Install Rintawa with file-access support (083e43a or later) or set RINTAWA_BINARY. Missing $core" }
+if (!(Test-Path -LiteralPath $core)) { throw "Install Rintawa dev.107 (3190d11) or set RINTAWA_BINARY. Missing $core" }
 if ($bundled) {
     $packages = Join-Path $PSScriptRoot 'rtwKit'
     $template = Join-Path $PSScriptRoot 'text-roleplay-minecraft-dev.rtw'
-    $profile = Join-Path $PSScriptRoot 'home-windows-8def14d'
+    $profile = Join-Path $PSScriptRoot 'home-windows-fc5566e'
 }
 if ($ProfilePath) { $profile = [IO.Path]::GetFullPath($ProfilePath) }
 
@@ -87,7 +87,7 @@ if (!(Test-Path $marker)) {
     }
     Invoke-Core package-install $template
     $digest = Get-RinkoFileDigest $template
-    $world = Invoke-Core world-create --template "sha256:$digest" --title 'Text Roleplay + Minecraft Dev' --approve-runtime-permissions
+    $world = Invoke-Core world-create --template "sha256:$digest" --title 'Rinko - Minecraft' --approve-runtime-permissions
     $world
     $id = [regex]::Match(($world -join "`n"), '(?m)^world = ([0-9a-f-]+)$').Groups[1].Value
     if (!$id) { throw 'Core did not return the Minecraft World ID' }

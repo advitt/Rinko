@@ -1,7 +1,7 @@
 import { msg, t } from './i18n';
 import type { Client } from '@rintawa/bridge';
 import { BridgeError } from '@rintawa/bridge';
-import { DomainClient, DomainError, ExecutionAdmissionUnknown, ExecutionClient, type ExecutionOperation } from '@rintawa/domain';
+import { DomainClient, DomainError, ExecutionAdmissionUnknown, ExecutionClient, type ExecutionOperation, type ExecutionReference } from '@rintawa/domain';
 import profile from './dev-profile.json';
 
 export type Prompt = { id: string; text: string };
@@ -12,7 +12,7 @@ type Receipt = {
   messageId: string;
   phase: 'append' | 'committed' | 'execution';
   operation?: ExecutionOperation;
-  admission?: string;
+  admission?: ExecutionReference;
 };
 
 export function createDevInbox(client: Client, chats: DomainClient) {
@@ -99,7 +99,7 @@ export function createDevInbox(client: Client, chats: DomainClient) {
         },
       }, () => signal.aborted).catch(async error => {
         if (error instanceof ExecutionAdmissionUnknown) {
-          await checkpoint({ ...receipt!, admission: error.operation });
+          await checkpoint({ ...receipt!, admission: {operation:error.operation, provider:error.provider} });
         }
         throw error;
       });
@@ -109,6 +109,14 @@ export function createDevInbox(client: Client, chats: DomainClient) {
     try {
       await checkpoint({ ...receipt, admission: undefined, operation });
       const result = await execution.observe(operation, signal);
+      // Only an explicit refusal can finish a command without a reply.
+      // A timeout, partial execution or lost acknowledgement remains reviewable.
+      if (result.status === 'failed' && result.error?.outcome === 'not-started') {
+        const reason = result.error.code;
+        if (reason === 'primary-provider-required') return t('primaryProvider');
+        if (['provider-rejected','http-status-401','http-status-403'].includes(reason)) return t('providerRejected');
+        if (['provider-cooldown','http-status-429'].includes(reason)) return t('providerBusy');
+      }
       if (result.status !== 'completed') throw new Error(result.error?.code ?? result.status);
     } finally {
       if (signal.aborted) await execution.cancel(operation).catch(() => {});

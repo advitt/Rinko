@@ -98,6 +98,8 @@ sealed partial class Installer {
         try {
             var installer=new Installer(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),folder,"");
             installer.SetTheme(night);
+            if(!PanelHost.Listen(application,installer))
+                installer.Shell.Title="Rinko · Управление из панели недоступно";
             application.Run(installer.Shell);
         } finally { Online.Cleanup(folder,Catalog.Files); }
     }

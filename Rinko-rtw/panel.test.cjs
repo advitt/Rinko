@@ -70,14 +70,25 @@ function host() {
           {id:6,version:'0.2.83-hug.12',channel:'dev',size:5,digest:await digestFor(6)},
           {id:3,version:'invalid/name',channel:'dev',size:5,digest:await digestFor(3)}]});
       }
+      if (arg.open_installer) {
+        mock.launch = arg;
+        return reply({opened:true});
+      }
       if (arg.install) {
         const op=arg.install;
         mock.installerRequests.push(op);
-        if(op.op==='roots')return reply({roots:mock.picked?[{id:'r1',name:'instances'}]:[]});
+        if(op.op==='roots')return reply({roots:mock.picked?[{id:'r1',name:'instances'},{id:'r2',name:'profiles'}]:[]});
         if(op.op==='pick')return reply({pending:true});
         if(op.op==='selection'){if(mock.cancelPick)return reply({cancelled:true});mock.picked=true;return reply({root:'r1'});}
-        if(op.op==='targets')return reply({targets:[
-          {title:'Дом у озера',mode:'existing',create:false},{title:'',mode:'prism',create:true}]});
+        if(op.op==='targets')return reply({targets:op.root==='r1'?[
+          {title:'Море',mode:'existing',create:false,launcher:'curse',path:'A/mods',compatible:true},
+          {title:'Дом у озера',mode:'existing',create:false,launcher:'prism',path:'lake/.minecraft/mods',compatible:true},
+          {title:'',mode:'prism',create:true,launcher:'',path:'',compatible:true}
+        ]:[
+          {title:'Другая версия',mode:'existing',create:false,launcher:'modrinth',path:'B/mods',compatible:false},
+          {title:'Лес',mode:'existing',create:false,launcher:'modrinth',path:'C/mods',compatible:true},
+          {title:'',mode:'modrinth',create:true,launcher:'modrinth',path:'',compatible:true}
+        ]});
         if(op.op==='preview'){mock.done=false;return reply({ticket:4});}
         if(op.op==='confirm'){mock.done=true;return reply({ticket:4});}
         if(op.op==='status' && mock.done && !mock.lostStatus){mock.lostStatus=true;return [];}
@@ -129,7 +140,7 @@ async function test(page) {
   const files={};
 
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.23')],
+    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.24').replaceAll('__SETUP_VERSION__','0.2.83-hug.12')],
 
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
@@ -185,13 +196,7 @@ async function test(page) {
   }
   await idle();
   async function checkWordmark() {
-    const title = page.getByRole('heading',{name:'Rinko',exact:true,level:1});
-    const wordmark = title.locator('.wordmark');
-    const bounds = await wordmark.boundingBox();
-    assert.ok(bounds && bounds.width <= 71 && bounds.height <= 21 && bounds.height >= 16);
-    assert.equal(await wordmark.locator('#Letters path').count(),5);
-    assert.equal(await wordmark.locator('#Cube path').count(),3);
-    assert.ok(await wordmark.evaluate(el=>getComputedStyle(el.querySelector('#R')).fill===getComputedStyle(el).color));
+    assert.equal(await page.locator('h1').textContent(),catalog('ru').connectionTitle);
     assert.ok(await page.isVisible('header > .block'));
   }
   await checkWordmark();
@@ -370,8 +375,9 @@ async function test(page) {
   assert.equal(await page.locator('#release option').count(),0);
   assert.match(await label('release-note'),/разрешите доступ/);
   for (const id of ['release','download-jar']) assert.ok(await page.isDisabled('#'+id));
-  assert.ok(await page.isDisabled('#open-installer'));
-  assert.equal(await page.locator('#save-installer').count(),0);
+  assert.ok(await page.isVisible('#open-installer'));
+  assert.ok(await page.isEnabled('#launch-installer'));
+  assert.equal(await page.locator('#save-installer').count(),1);
   assert.ok(await page.isHidden('#release'));
 
   assert.equal(await page.evaluate(()=>mock.canFetch),undefined);
@@ -380,24 +386,46 @@ async function test(page) {
   assert.equal(await value('release'),'0.2.83-hug.16');
   assert.deepEqual(await page.evaluate(()=>mock.origins),
     ['https://api.github.com','https://github.com','https://release-assets.githubusercontent.com','https://maven.fabricmc.net']);
-  assert.equal(await page.evaluate(()=>mock.installerRequests.length),0);
+  assert.deepEqual(await page.evaluate(()=>mock.installerRequests),[]);
+  assert.equal(await page.evaluate(()=>mock.launch), undefined);
+  await page.click('#launch-installer');
+  await page.waitForFunction(()=>!!mock.launch);
+  const desktop=await page.evaluate(()=>mock.launch);
+  assert.equal(desktop.port,18765);
+  assert.equal(desktop.open_installer.version,'0.2.83-hug.16');
+  assert.match(desktop.open_installer.colors,/^R1\|[LD](\|[0-9a-fA-F]{6}){12}$/);
+  assert.ok(await page.isHidden('#setup-panel'));
   assert.ok(await page.isHidden('#setup-version'));
   assert.ok(await page.isVisible('#release'));
   await page.click('#open-installer');
+  await page.waitForFunction(()=>!document.querySelector('#pick-folder').disabled);
+  assert.deepEqual(await page.evaluate(()=>mock.installerRequests.map(r=>r.op)),['roots']);
+  assert.ok(await page.isVisible('#launcher'));
   await page.waitForSelector('#setup-panel');
   await page.evaluate(()=>{mock.cancelPick=true;});
   await page.click('#pick-folder');
   await page.waitForFunction(()=>!document.querySelector('#pick-folder').disabled);
-  assert.ok(await page.isHidden('#instance'));
+  assert.ok(await page.isDisabled('#instance'));
   await page.evaluate(()=>{mock.cancelPick=false;});
   await page.click('#pick-folder');
-  await page.waitForSelector('#instance');
+  await page.waitForFunction(()=>!document.querySelector('#instance').disabled);
+  assert.equal(await value('launcher'),'prism');
+  await page.selectOption('#launcher','modrinth');
+  assert.equal(await label('instance option:checked'),'Лес');
+  assert.equal(await page.locator('#instance option:disabled').count(),1);
+  await page.click('#install-action');
+  await page.waitForSelector('#changes');
+  assert.deepEqual(await page.evaluate(()=>mock.installerRequests.filter(r=>r.op==='preview').map(r=>[r.root,r.target])),[['r2',1]]);
+  await page.selectOption('#launcher','prism');
+  assert.ok(await page.isHidden('#changes'));
+  assert.equal(await label('instance option:checked'),'Дом у озера');
   await page.selectOption('#instance','1');
   assert.ok(await page.isVisible('#new-instance'));
   await page.selectOption('#instance','0');
   await page.click('#install-action');
   await page.waitForSelector('#changes');
   assert.match(await label('changes'),/В копию/);
+  assert.deepEqual(await page.evaluate(()=>mock.installerRequests.filter(r=>r.op==='preview').map(r=>[r.root,r.target])),[['r2',1],['r1',1]]);
   const beforeSwitch=await page.evaluate(()=>mock.installerRequests.length);
   for(const locale of locales) {
     const strings=await setLocale(locale);

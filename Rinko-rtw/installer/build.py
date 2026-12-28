@@ -1,4 +1,4 @@
-"""Build the Windows installers and standalone Fabric bundle."""
+"""Build the Windows and Linux installers and standalone Windows Fabric bundle."""
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -95,9 +95,92 @@ def panel_app(releases):
 def online_app():
     """Installer for the panel. No JARs or local Gradle checkout required."""
     exe = build / "Rinko-Setup-Web.exe"
-    compile_cs(exe, ["/define:ONLINE", here / "Window.cs", here / "RemoteJar.cs", here / "Online.cs",
+    compile_cs(exe, ["/define:ONLINE", here / "PanelHost.cs", here / "Window.cs", here / "RemoteJar.cs", here / "Online.cs",
                      "/resource:" + str(here.parent / "package/LICENSE") + ",LICENSE"])
     return exe
+
+
+
+# The desktop programs contain no mod JARs. Build the Swing application once
+# on the packaging machine. It runs on Linux with a graphical Java 8+ runtime.
+def linux_app():
+    import shutil
+    import tempfile
+    import urllib.request
+    libs = source / "java-libs"
+    libs.mkdir(parents=True, exist_ok=True)
+    dependencies = [
+        ("com.google.code.gson", "gson", "2.11.0", "57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b"),
+        ("com.formdev", "flatlaf", "3.6.2", "32c79dee6d51341a3f8603598415841b4461fe535de2c34bcc8ee40e91e72267"),
+    ]
+    jars = []
+    for group, artifact, version, checksum in dependencies:
+        name = artifact + "-" + version + ".jar"
+        path = libs / name
+        if not path.exists():
+            cache = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle")) / "caches/modules-2/files-2.1"
+            local = next((cache/group/artifact/version).glob("*/" + name), None)
+            if local:
+                shutil.copyfile(local, path)
+            else:
+                url = "https://repo.maven.apache.org/maven2/" + "/".join((group.replace(".", "/"), artifact, version, name))
+                with urllib.request.urlopen(url, timeout=30) as response:
+                    data = response.read(2_000_000)
+                if sha256(data).hexdigest() != checksum:
+                    raise ValueError("Bad installer dependency " + name)
+                path.write_bytes(data)
+        if sha256(path.read_bytes()).hexdigest() != checksum:
+            raise ValueError("Wrong installer dependency " + name)
+        jars.append(path)
+
+    online = (here / "Online.cs").read_text(encoding="utf-8")
+    constants = dict(re.findall(r'const string (\w+)="([^"]+)"', online))
+    port = re.search(r'const int Port=(\d+)', (here/"PanelHost.cs").read_text(encoding="utf-8"))[1]
+    catalog = "port=" + port + "\n"
+    for name, prefix, version in [("rinko","Rinko","Default"),("byakushiki","Base","Base"),("fabric-api","Fabric","Fabric")]:
+        catalog += name + ".version=" + constants[version+"Version"] + "\n"
+        catalog += name + ".sha256=" + constants[prefix+"Digest"] + "\n"
+
+    from zipfile import ZIP_DEFLATED
+    destination = build/"Rinko-Setup-Linux.jar"
+    with tempfile.TemporaryDirectory(dir=source) as work:
+        out = Path(work)
+        subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-cp", os.pathsep.join(map(str, jars)),
+                        "-d", out, *sorted((here/"linux").glob("*.java"))], check=True)
+        with ZipFile(out/"installer.jar","w") as archive:
+            def add(name, data):
+                archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
+            add("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\nMain-Class: rinko.Installer\r\n\r\n")
+            add("catalog.properties", catalog.encode("ascii"))
+            add("fabric-profile.json", (here/"fabric-profile.json").read_bytes())
+            add("LICENSE", (here.parent/"package/LICENSE").read_bytes())
+            add("META-INF/NOTICE", b"Includes Gson 2.11.0 (Google) and FlatLaf 3.6.2 (FormDev Software GmbH), Apache License 2.0. Native modules omitted.\n")
+            for jar in jars:
+                with ZipFile(jar) as lib:
+                    for name in sorted(lib.namelist()):
+                        if name == "META-INF/LICENSE":
+                            add("META-INF/LICENSE-APACHE-2.0",lib.read(name))
+                        elif name.startswith("com/") and "/natives/" not in name and not name.endswith("/"):
+                            add(name, lib.read(name))
+            for path in sorted((out/"rinko").glob("*.class")):
+                add("rinko/"+path.name, path.read_bytes())
+        (out/"installer.jar").replace(destination)
+    return destination
+
+
+def desktop_files():
+    from base64 import b64encode
+    build.mkdir(parents=True,exist_ok=True)
+    result = {}
+    expected = re.search(r'DefaultVersion="([^"]+)"', (here/"Online.cs").read_text(encoding="utf8"))[1]
+    windows = Path(os.environ["RINKO_WINDOWS_INSTALLER"]) if "RINKO_WINDOWS_INSTALLER" in os.environ else online_app()
+    for name, path, magic in [("windows", windows, b"MZ"), ("linux", linux_app(), b"PK")]:
+        data = path.read_bytes()
+        if not data.startswith(magic):
+            raise ValueError("Invalid desktop installer " + name)
+        info = dict(size=len(data), digest="sha256:" + sha256(data).hexdigest(), base64=b64encode(data).decode("ascii"))
+        result["web/" + name + "-installer.js"] = ("export default " + json.dumps(info) + ";\n").encode("ascii")
+    return expected, result
 
 
 def release_files():

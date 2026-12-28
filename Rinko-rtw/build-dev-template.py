@@ -13,7 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from chat_admission import enable_expressions
 
 root = Path(__file__).resolve().parent
-stock = root.parent / "references/rtwKit-8def14d/native-dev-artifacts/TextRoleplay.rtw"
+stock = root.parent / "references/rtwKit-fc5566e/native-dev-artifacts/TextRoleplay.rtw"
 build = root / "build/dev"
 package = build / "minecraft.rtw"
 output = build / "text-roleplay-minecraft-dev.rtw"
@@ -133,7 +133,7 @@ with ZipFile(package) as archive:
 
 with ZipFile(stock) as source:
     template = json.loads(source.read("template.json"))
-    template["name"] = "Text Roleplay + Minecraft (Dev)"
+    template["name"] = "Rinko — Minecraft"
     events = [c for c in template["components"] if c["slot"] == "events" and c["enabled"]]
     if len(events) != 1 or events[0]["packageId"] != "rintawa.rtwkit.events":
         raise ValueError("Expected TextRoleplay.rtw built with --events")

@@ -6,9 +6,9 @@ import subprocess
 from zipfile import ZipFile
 
 root = Path(__file__).resolve().parent
-kit = root.parent / "references/rtwKit-8def14d"
+kit = root.parent / "references/rtwKit-fc5566e"
 workspace = root / "build/dev/policy-src"
-revision = "8def14d292b3cefd37b6636950c08eafb36c7453"
+revision = "fc5566e8b3d58702ad111dd8eb95d5af8c0fdce8"
 source = subprocess.check_output(["git", "-C", kit, "archive", "--format=zip", revision])
 with ZipFile(BytesIO(source)) as archive:
     archive.extractall(workspace)

@@ -1,9 +1,23 @@
-param([switch]$Dev)
+param([switch]$Dev, [string]$Esbuild, [string]$BlockCatalog)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$kitName = if ($Dev) { 'rtwKit-8def14d' } else { 'rtwKit' }
+$kitName = if ($Dev) { 'rtwKit-fc5566e' } else { 'rtwKit' }
 $kit = Join-Path $PSScriptRoot "..\references\$kitName"
+if ($Esbuild) {
+    $Esbuild = (Resolve-Path -LiteralPath $Esbuild).Path
+    if ((& $Esbuild --version) -ne '0.25.12') { throw 'Expected esbuild 0.25.12' }
+    $esbuildOptions = @()
+} else {
+    $Esbuild = 'npx.cmd'
+    $esbuildOptions = @('--yes', 'esbuild@0.25.12')
+}
+if ($BlockCatalog) {
+    $BlockCatalog = (Resolve-Path -LiteralPath $BlockCatalog).Path
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $BlockCatalog).Hash -ne 'A3380F34BD4D96F171BE0E1C8CC456C56ADABB337B39F7C4F5007446B76F992C') {
+        throw 'Unexpected Minecraft 1.21.1 block catalog'
+    }
+}
 $features = if ($Dev) { @('--features', 'dev') } else { @() }
 $output = if ($Dev) { 'build/dev' } else { 'build' }
 $define = if ($Dev) { 'true' } else { 'false' }
@@ -20,7 +34,7 @@ try {
     } finally {
         Pop-Location
     }
-    npx.cmd --yes esbuild@0.25.12 panel.ts --bundle --format=esm `
+    & $Esbuild @esbuildOptions panel.ts --bundle --format=esm `
         "--define:RINTAWA_DEV=$define" "--alias:@rintawa/bridge=../references/$kitName/web/bridge/src/index.ts" `
         "--alias:@rintawa/domain=../references/$kitName/web/domain/src/index.ts" "--outfile=$output/main.js" @inject
     if ($LASTEXITCODE) { throw 'Panel build failed' }
@@ -32,8 +46,12 @@ try {
     if ($Dev) {
         python prepare-dev-policy.py
         if ($LASTEXITCODE) { throw 'Dev policy preparation failed' }
-        python build-block-catalog.py
-        if ($LASTEXITCODE) { throw 'Minecraft block catalog build failed' }
+        if ($BlockCatalog) {
+            Copy-Item -LiteralPath $BlockCatalog -Destination "$output/policy-src/crates/narrative-policy/src/block-catalog.json" -Force
+        } else {
+            python build-block-catalog.py
+            if ($LASTEXITCODE) { throw 'Minecraft block catalog build failed' }
+        }
         cargo +1.99.1 build --locked --release --target wasm32-unknown-unknown `
             --manifest-path "$output/policy-src/Cargo.toml" -p rintawa-narrative-policy
         if ($LASTEXITCODE) { throw 'Dev policy build failed' }

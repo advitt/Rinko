@@ -1,11 +1,7 @@
 """Build the pinned upstream Text Roleplay template with External Events on Windows.
 
-Under references/, check out rtwKit at 8def14d in rtwKit-8def14d with
-core.autocrlf=false. Check out martrtr/rintawa at
-083e43a52d410709b41ed0f9190f0bab3da246b6 in references/rintawa-native23
-for the engine WIT. Use that core or a newer build with file-access support
-and set RINTAWA_BINARY when testing a local binary. Use Git for Windows, Python 3.11+, Node 24 and the
-Rust toolchain specified by the kit. Run this script before build.ps1 -Dev.
+Use Rintawa dev.107 (3190d11) and rtwKit fc5566e. See README.md for
+the required source checkouts and the --bundled build procedure.
 """
 import argparse
 import os
@@ -17,9 +13,9 @@ import tempfile
 import tomllib
 
 root = Path(__file__).resolve().parent
-kit = root.parent / "references/rtwKit-8def14d"
+kit = root.parent / "references/rtwKit-fc5566e"
 core = Path(os.environ.get("RINTAWA_BINARY") or Path(os.environ["LOCALAPPDATA"]) / "Programs/Rintawa/rintawa.exe").resolve()
-revision = "8def14d292b3cefd37b6636950c08eafb36c7453"
+revision = "fc5566e8b3d58702ad111dd8eb95d5af8c0fdce8"
 artifacts = kit / "native-dev-artifacts"
 
 
@@ -63,6 +59,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--resume", action="store_true", help="reuse complete packages from an interrupted build of this revision")
     parser.add_argument("--template-only", action="store_true", help="reuse built upstream packages")
+    parser.add_argument("--bundled", action="store_true",
+                        help="use the official RTWs next to RINTAWA_BINARY, including the exact host prerequisites")
     args = parser.parse_args()
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=kit, text=True).strip() != revision:
         sys.exit(f"Expected rtwKit {revision} in {kit}")
@@ -73,7 +71,13 @@ if __name__ == "__main__":
                       stderr=subprocess.DEVNULL).returncode:
         run("git", "apply", patch)
     artifacts.mkdir(exist_ok=True)
-    if not args.template_only:
+    if args.bundled:
+        for slug in ("web-runtime", "web-ui", "settings-ui", "package-manager", "ai-provider",
+                     "character", "chat", "narrator", "tavern", "translator", "execution", "world-ui",
+                     "narrative-policy", "narrative-direction", "world-atlas", "memory", "scenes", "events"):
+            name = slug + ".rtw"
+            shutil.copyfile(core.parent / name, artifacts / name)
+    elif not args.template_only:
         build_packages(args.resume)
     with tempfile.TemporaryDirectory(dir=artifacts) as stage:
         template = Path(stage) / "TextRoleplay.rtw"

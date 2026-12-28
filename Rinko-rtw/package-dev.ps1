@@ -2,7 +2,7 @@ param([Parameter(Mandatory=$true)][string]$Destination)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $version = (ConvertFrom-StringData (Get-Content -Raw -LiteralPath "$root\Rinko\gradle.properties")).mod_version
-$kit = Join-Path $root 'references\rtwKit-8def14d'
+$kit = Join-Path $root 'references\rtwKit-fc5566e'
 $dest = [IO.Path]::GetFullPath($Destination)
 New-Item -ItemType Directory -Force -Path "$dest\rtwKit" | Out-Null
 $files = @("rinko-$version.jar",'text-roleplay-minecraft-dev.rtw','Rinko.rtw','start-dev.ps1','start-windows.cmd','START-RU.txt','rtwKit/LICENSE')

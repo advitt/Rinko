@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2024",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "resolveJsonModule": true,
+    "types": [],
+    "paths": {
+      "@rintawa/bridge": [
+        "../references/rtwKit-fc5566e/web/bridge/src/index.ts"
+      ],
+      "@rintawa/domain": [
+        "../references/rtwKit-fc5566e/web/domain/src/index.ts"
+      ]
+    }
+  },
+  "files": [
+    "panel.ts",
+    "dev-inbox.ts"
+  ]
+}

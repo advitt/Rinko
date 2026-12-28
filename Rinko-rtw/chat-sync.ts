@@ -29,7 +29,7 @@ export async function createChatSync(client: Client, reportError: (error: string
   let reactionsEnabled = savedReactions !== 'off';
   const receipt = RINTAWA_DEV && saved.receipt ? JSON.parse(saved.receipt) as Receipt : undefined;
   if (receipt && saved.run) receipt.operation = JSON.parse(saved.run);
-  if (receipt && saved.admission) receipt.admission = saved.admission;
+  if (receipt && saved.admission?.startsWith('{')) receipt.admission = JSON.parse(saved.admission);
   let previous: Binding | null = saved.conversation && saved.player && saved.port
     ? { conversation: saved.conversation, player: saved.player, port: Number(saved.port),
       cursor: saved.cursor ?? '', inboxHead: saved.inboxHead ?? '',
@@ -51,7 +51,7 @@ export async function createChatSync(client: Client, reportError: (error: string
         ? { executor: [binding.botId,binding.actorId,binding.motion,binding.serverId].join('/') + (reactionsEnabled ? '' : '/off') } : {}),
       ...(binding.receipt ? { receipt: JSON.stringify(receipt) } : {}),
       ...(operation ? { run: JSON.stringify(operation) } : {}),
-      ...(admission ? { admission } : {}),
+      ...(admission ? { admission: JSON.stringify(admission) } : {}),
     };
     if (worldId) {
       const reply = await minecraftRequest<{saved?:boolean}>(client, {port:binding.port, save_panel:state});
@@ -91,6 +91,35 @@ export async function createChatSync(client: Client, reportError: (error: string
     if (!reply.delivered) throw new Error(t('linkFailed'));
   }
 
+  // No operation handle survived and replay would risk duplicating the user's
+  // command. Acknowledge just this event, never discard the game's mailbox.
+  function pendingFor(port:number, serverId?:string) {
+    const receipt=previous?.receipt;
+    if (session || !serverId || previous?.serverId!==serverId || previous.port!==port ||
+        !receipt || receipt.conversation!==previous.conversation || receipt.phase!=='execution' ||
+        receipt.operation || receipt.admission) return undefined;
+    return previous;
+  }
+
+  async function skipEvent(binding:Binding) {
+    const receipt=binding.receipt;
+    if (!receipt) throw new Error(t('staleSession'));
+    const {prompts}=await inbox({...binding,inboxHead:''});
+    const index=prompts.findIndex(p=>p.id===receipt.event);
+    if (index>0) throw new Error(t('queueChanged'));
+    if (index===0 && binding.sessionId) {
+      const after=await inbox({...binding,inboxHead:receipt.event});
+      if (after.prompts.some(p=>p.id===receipt.event)) throw new Error(t('queueChanged'));
+    }
+    const inboxHead=index===0?receipt.event:binding.inboxHead;
+    await save({...binding,inboxHead,receipt:undefined});
+    binding.inboxHead=inboxHead;
+    binding.receipt=undefined;
+    blocked=false;
+    notice='';
+    reportError('');
+  }
+
   async function poll(current: NonNullable<typeof session>) {
     const binding = current.binding;
     const errors: string[] = [];
@@ -111,11 +140,12 @@ export async function createChatSync(client: Client, reportError: (error: string
         }
         if (prompt) {
           try {
-            await receive(binding.conversation, prompt, current.abort.signal, binding.receipt, async receipt => {
+            const refusal = await receive(binding.conversation, prompt, current.abort.signal, binding.receipt, async receipt => {
               await save({ ...binding, receipt });
               binding.receipt = receipt;
               if (receipt) current.echoes.set(receipt.messageId, prompt.id);
             }, binding.actorId);
+            notice=refusal ?? '';
           } catch (error) {
             if (message(error)!=='invalid-character-reply') throw error;
             notice=t('checkTask');
@@ -127,24 +157,28 @@ export async function createChatSync(client: Client, reportError: (error: string
           await save({ ...binding, inboxHead: prompt.id, receipt: undefined });
           binding.inboxHead = prompt.id;
           binding.receipt = undefined;
+          // A rejected request has no outgoing reply. Confirm its queue entry
+          // now, so disconnecting before the next poll cannot strand it.
+          if (notice && binding.sessionId) await inbox(binding);
         } else if (binding.receipt) {
           // Without the source text we can inspect a saved run but must not start another.
           const receipt=binding.receipt;
           if (receipt.phase==='execution' && (receipt.operation || receipt.admission)) {
-            await receive(binding.conversation,{id:receipt.event,text:''},current.abort.signal,receipt,
+            const refusal = await receive(binding.conversation,{id:receipt.event,text:''},current.abort.signal,receipt,
               async next=>{await save({...binding,receipt:next});binding.receipt=next;},binding.actorId);
+            notice=refusal ?? '';
             await save({...binding,receipt:undefined});
             binding.receipt=undefined;
           } else {
             blocked=true;
-            notice=t('missingMessage',{id:receipt.event});
+            notice=t('checkResult');
           }
         }
       }
     } catch (error) {
       if (binding.receipt && !current.abort.signal.aborted) {
         blocked=true;
-        notice=message(error)+' '+t('checkMessage',{id:binding.receipt.event});
+        notice=isMissingProvider(error)?t('primaryProvider'):message(error)+' '+t('checkResult');
       } else errors.push(message(error));
     }
     finally { clearInterval(keepAlive); }
@@ -210,22 +244,31 @@ export async function createChatSync(client: Client, reportError: (error: string
     set reactionsEnabled(value: boolean) { reactionsEnabled = value; },
     get lastPort() { return previous?.port; },
     get blocked() { return blocked; },
-    async skip() {
+    pendingChat(port:number,serverId?:string) {
+      return pendingFor(port,serverId)?.conversation;
+    },
+    async skip(port:number,serverId?:string) {
       const current=session;
-      if (!current || !blocked) return;
-      await current.work;
-      const binding=current.binding;
-      if (current!==session || !binding.receipt) return;
-      const id=binding.receipt.event;
-      // Only acknowledge a queue entry if it is the disputed one.
-      const {prompts}=await inbox(binding);
-      const head=prompts.some(p=>p.id===id) ? id : binding.inboxHead;
-      await save({...binding,inboxHead:head,receipt:undefined});
-      binding.inboxHead=head;
-      binding.receipt=undefined;
-      notice=t('skipped',{id});
-      blocked=false;
-      reportError(notice);
+      if (current) {
+        if (!blocked) return;
+        await current.work;
+        if (current!==session || !blocked) return;
+        await skipEvent(current.binding);
+        return;
+      }
+      const saved=pendingFor(port,serverId);
+      if (!saved) throw new Error(t('staleSession'));
+      // Minecraft permits acknowledgements only on the original route.
+      // This temporary session never polls Chat, runs AI or saves a companion.
+      const route:Binding={...saved,sessionId:crypto.randomUUID(),remember:false,
+        replaceBot:undefined,replaceChat:undefined,reactions:false};
+      await signal(route,'start');
+      try {
+        await skipEvent(route);
+      } finally {
+        try { await signal(route,'stop'); }
+        finally { await minecraftRequest(client,{port:route.port,clear_inbox:true}); }
+      }
     },
     get lastActor() { return previous?.actorId; },
     matchingActor(link: ChatLink) {
@@ -303,7 +346,12 @@ export async function createChatSync(client: Client, reportError: (error: string
   }
 }
 
+function isMissingProvider(error: unknown) {
+  return error instanceof Error && error.message === 'primary-provider-required';
+}
+
 function message(error: unknown) {
+  if (isMissingProvider(error)) return t('primaryProvider');
   return error instanceof Error ? error.message : t('connectionLost');
 }
 

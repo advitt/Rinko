@@ -27,6 +27,29 @@ static class PanelHost {
     static volatile bool stopping;
     static readonly TcpListener Local=new TcpListener(IPAddress.Loopback,Port);
 
+#if ONLINE
+    // Only the running window listens. No background application, startup
+    // entry or process launching, and no installation through this endpoint.
+    internal static bool Listen(Application app,Installer window) {
+        active=window;
+        try {
+            Local.ExclusiveAddressUse=true;
+            Local.Start(4);
+        } catch (SocketException) { return false; }
+        window.Shell.Closed+=delegate { stopping=true; Local.Stop(); };
+        new Thread(()=>Serve(app)) { IsBackground=true, Name="Rinko window requests" }.Start();
+        return true;
+    }
+    static int Request(Application app, OpenWindow request) {
+        if (request.version!=Catalog.Version) return 409;
+        if (request.check_only) return 200;
+        return app.Dispatcher.Invoke(new Func<int>(() => {
+            if (stopping || !active.Shell.IsLoaded) return 503;
+            active.RestoreWindow(request.colors);
+            return 200;
+        }));
+    }
+#else
     internal static void Run(Application app,string[] args) {
         if (args.Length==0) {
             if (Open(new OpenWindow { version=Catalog.Version,colors="" })==200) app.Run();
@@ -86,6 +109,7 @@ static class PanelHost {
         });
         return 202;
     }
+#endif
     static void Serve(Application app) {
         while (!stopping) {
             try {
@@ -156,6 +180,7 @@ static class PanelHost {
             return request;
         }
     }
+#if !ONLINE
     static int Open(OpenWindow request,RemoteJar remote=null) {
         if (stopping) return 503;
         if (active!=null) {
@@ -208,4 +233,5 @@ static class PanelHost {
         } catch (IOException) { }
           catch (UnauthorizedAccessException) { }
     }
+#endif
 }

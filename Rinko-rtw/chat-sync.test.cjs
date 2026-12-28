@@ -1,5 +1,5 @@
 // From Rinko-rtw, build the test bundle and run with Node 24.
-// npx.cmd --yes esbuild@0.25.12 chat-sync.ts --bundle --platform=node --format=cjs --define:RINTAWA_DEV=true --alias:@rintawa/bridge=../references/rtwKit-8def14d/web/bridge/src/index.ts --alias:@rintawa/domain=../references/rtwKit-8def14d/web/domain/src/index.ts --inject:./dev-inbox.ts --outfile=build/dev/chat-sync.cjs
+// npx.cmd --yes esbuild@0.25.12 chat-sync.ts --bundle --platform=node --format=cjs --define:RINTAWA_DEV=true --alias:@rintawa/bridge=../references/rtwKit-fc5566e/web/bridge/src/index.ts --alias:@rintawa/domain=../references/rtwKit-fc5566e/web/domain/src/index.ts --inject:./dev-inbox.ts --outfile=build/dev/chat-sync.cjs
 // node chat-sync.test.cjs
 const { createChatSync } = require('./build/dev/chat-sync.cjs');
 const assert = require('node:assert/strict');
@@ -10,7 +10,18 @@ async function test() {
   let gesture, expression;
   const original = global.setTimeout;
   global.setTimeout = cb => { timer = cb; return 0; };
+  const provider = {instanceId:'test-executor',componentId:'backend',activation:'7'};
   const client = {
+    request: async (name,target) => {
+      assert.equal(name,'runtime-context.selected-providers');
+      assert.deepEqual(target,{id:'rintawa.execution',version:3});
+      return [provider];
+    },
+    queryPeer: async (name,data,owner) => {
+      assert.equal(name,'rintawa/execution/v3');
+      assert.deepEqual(owner,provider);
+      return client.query(name,data);
+    },
     getState: async () => state,
     setState: async next => { state = next; },
     query: async (_, data) => {
@@ -115,6 +126,70 @@ async function test() {
     await reopened.start(link);
     await reopened.stop();
     assert.equal((await createChatSync(client,()=>{})).reactionsEnabled,true);
+
+    // A saved execution with no recoverable handle must be skippable before
+    // reconnecting. Never re-run it or acknowledge a different queue entry.
+    const stalled={conversation:'old-chat',event:'old-command',messageId:'m',entryId:'e',phase:'execution'};
+    const oldState={conversation:stalled.conversation,player:'Alex',port:'8765',cursor:'before',inboxHead:'last',
+      executor:'Rin/old-actor//server-a/off',receipt:JSON.stringify(stalled)};
+    const queue=[{id:'old-command',text:'first'},{id:'next-command',text:'second'}];
+    const log=[];
+    let offlineState=oldState;
+    let rejectAck=false;
+    const recoveryClient={
+      getState:async()=>offlineState, setState:async next=>{offlineState=next;},
+      query:async (_, data)=>{
+        const arg=JSON.parse(new TextDecoder().decode(data));
+        const reply=v=>[new TextEncoder().encode(JSON.stringify(v))];
+        if (arg.chat) {
+          assert.equal(arg.chat.conversationId,'old-chat');
+          assert.equal(arg.chat.actorId,'old-actor');
+          assert.equal(arg.chat.serverId,'server-a');
+          assert.equal(arg.chat.remember,false);
+          log.push(arg.chat.role);
+          return reply({delivered:true});
+        }
+        if (arg.clear_inbox) return reply({cleared:true});
+        assert.equal(arg.inbox,'Alex');
+        const ack=arg.inbox_binding.head;
+        if (ack) {
+          assert.equal(ack,stalled.event);
+          if (rejectAck) return reply({error:'stale-session'});
+          assert.equal(queue[0].id,ack);
+          queue.shift();
+          log.push('ack');
+        }
+        return reply({messages:queue});
+      }
+    };
+    const recovery=await createChatSync(recoveryClient,()=>{});
+    assert.equal(recovery.pendingChat(8765,'server-a'),'old-chat');
+    assert.equal(recovery.pendingChat(8766,'server-a'),undefined);
+    assert.equal(recovery.pendingChat(8765,'server-b'),undefined);
+    await assert.rejects(recovery.skip(8765,'server-b'));
+    assert.deepEqual(log,[]);
+    rejectAck=true;
+    await assert.rejects(recovery.skip(8765,'server-a'));
+    assert.deepEqual(log,['start','stop']);
+    assert.equal(offlineState.receipt,oldState.receipt);
+    rejectAck=false;
+    queue.reverse();
+    await assert.rejects(recovery.skip(8765,'server-a'));
+    assert.equal(queue.length,2);
+    queue.reverse();
+    log.length=0;
+    await recovery.skip(8765,'server-a');
+    assert.deepEqual(log,['start','ack','stop']);
+    assert.equal(offlineState.inboxHead,'old-command');
+    assert.equal(offlineState.receipt,undefined);
+    assert.equal(offlineState.executor,oldState.executor);
+    assert.equal(offlineState.cursor,oldState.cursor);
+    assert.deepEqual(queue.map(p=>p.id),['next-command']);
+    assert.equal((await createChatSync(recoveryClient,()=>{})).pendingChat(8765,'server-a'),undefined);
+    await assert.rejects(recovery.skip(8765,'server-a'));
+    assert.deepEqual(log,['start','ack','stop']);
+    offlineState={...oldState,run:JSON.stringify({operation:'existing'})};
+    assert.equal((await createChatSync(recoveryClient,()=>{})).pendingChat(8765,'server-a'),undefined);
   } finally { global.setTimeout=original; }
 }
 test().then(()=>console.log('Rintawa sync OK'));

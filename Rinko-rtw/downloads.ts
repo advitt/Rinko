@@ -1,3 +1,4 @@
+import { desktopButton, embeddedInstaller } from './desktop';
 import { getLocale } from '@rintawa/bridge';
 import { msg, put, t } from './i18n';
 import { listReleases, origins, readJar, type Offer } from './releases';
@@ -35,6 +36,10 @@ export function setupDownloads(client: Client) {
   const setupVersion = document.getElementById('setup-version')!;
   const releaseLabel = document.querySelector<HTMLLabelElement>('label[for="release"]')!;
   const open = document.getElementById('open-installer') as HTMLButtonElement;
+  const launch=document.getElementById('launch-installer') as HTMLButtonElement;
+  const save=document.getElementById('save-installer') as HTMLButtonElement;
+  const platform=document.getElementById('installer-os') as HTMLSelectElement;
+  platform.value=/Linux/i.test(navigator.platform||navigator.userAgent)?'linux':'windows';
   const jar = document.getElementById('download-jar') as HTMLButtonElement;
   const label = document.getElementById('download-notice')!;
   const meter = document.getElementById('download-progress') as HTMLProgressElement;
@@ -47,6 +52,13 @@ export function setupDownloads(client: Client) {
   let working = false, expanded = false, found = false;
   const prepared = new Map<string,AssetRef>();
   const installer=setupInstaller(client,()=>versions[picker.selectedIndex],lock);
+  const version=()=>versions[picker.selectedIndex]?.version || launch.dataset.defaultVersion || '';
+  const cancelLaunch=desktopButton(client,panel,launch,version,label,lock);
+  function platformLabel(){
+    put(document.getElementById('setup-type')!,platform.value==='linux'?'JAR':'EXE');
+  }
+  platformLabel();
+  platform.onchange=()=>{cancelLaunch();platformLabel();put(label,'');};
   function render(entries: Offer[]) {
     versions = entries;
     setupVersion.hidden = !!entries.length;
@@ -121,11 +133,13 @@ export function setupDownloads(client: Client) {
     } : '');
     if (!working && label.dataset.state !== 'saved') put(label, '');
   }
-  picker.onchange = () => { selected = picker.value; label.dataset.state = ''; sizes(); lock(false); };
+  picker.onchange = () => { cancelLaunch(); selected = picker.value; label.dataset.state = ''; sizes(); lock(false); };
   function show(detected: boolean, running: boolean, discovering = false) {
     found = detected;
     panel.hidden = running || (found && !expanded && !working);
-    if (!panel.hidden && !discovering && !checkedOnce) void refresh(false);
+    if (!panel.hidden && !discovering && !working) {
+      if (!checkedOnce) void refresh(false);
+    }
     more.hidden = running || !found;
     put(more, panel.hidden ? msg('setupMod') : msg('hideSetup'));
     more.setAttribute('aria-expanded', String(!panel.hidden));
@@ -136,21 +150,26 @@ export function setupDownloads(client: Client) {
     working=value;
     more.disabled=value;
     check.disabled=value || checking;
-    open.disabled=picker.disabled=jar.disabled=value||checking||!versions.length;
-    installer.enable(!open.disabled);
+    open.disabled=save.disabled=launch.disabled=platform.disabled=value||checking;
+    picker.disabled=jar.disabled=open.disabled||!versions.length;
+    installer.enable(!jar.disabled,open.disabled);
   }
-  async function download() {
+  async function download(desktop=false) {
     const offer=versions[picker.selectedIndex];
-    if(working || checking || !offer)return;
-    const name='rinko-'+offer.version+'.jar';
+    if(working || checking || (!desktop&&!offer))return;
+    cancelLaunch();
+    const linux=platform.value==='linux';
+    const suffix=document.documentElement.style.colorScheme==='dark'?'_dark':'';
+    const name=desktop?'Rinko-Setup'+(linux?'-Linux':'')+(version()?'-'+version():'')+suffix+(linux?'.jar':'.exe'):
+      'rinko-'+offer.version+'.jar';
     lock(true);
     label.dataset.state='';
-    put(label, msg('downloading'));
+    put(label, msg(desktop?'preparing':'downloading'));
     meter.hidden = false;
     meter.value = 0;
     let key = '';
     try {
-      const file: Download = {
+      const file: Download = desktop?await embeddedInstaller(linux):{
         size:offer.size, digest:offer.digest, read:progress => readJar(client, offer, progress),
       };
       key = file.digest;
@@ -167,7 +186,8 @@ export function setupDownloads(client: Client) {
         }
         if (status === 'idle') put(label, msg('downloadCancelled'));
         else if (status === 'ready') {
-          put(label, msg('manualInstall'));
+          if(desktop) label.dataset.state='saved';
+          put(label, desktop?msg(linux?'savedLinux':'savedWindows',{name}):msg('manualInstall'));
         } else {
           prepared.delete(key);
           put(label, msg('saveCancelled'));
@@ -192,7 +212,8 @@ export function setupDownloads(client: Client) {
         return;
       }
       const reason = error instanceof Error ? error.message : '';
-      if (reason === 'unreachable')
+      if (desktop) put(label,msg('installerFailed'));
+      else if (reason === 'unreachable')
         put(label, msg('githubConnection'));
       else if (reason === 'bad-payload' || reason === 'invalid-response')
         put(label, msg('verifyFailed'));
@@ -209,6 +230,7 @@ export function setupDownloads(client: Client) {
       if (found && !panel.hidden) expanded = true;
     }
   }
+  save.onclick=()=>void download(true);
   jar.onclick = () => void download();
   return show;
 }

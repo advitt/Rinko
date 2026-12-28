@@ -52,15 +52,19 @@ button small { font-size:.82rem; font-weight:500; color:inherit; opacity:.9; whi
 .platform { padding:3px 10px; border-radius:var(--curve); background:var(--soft); color:var(--accent); font-weight:600; font-size:.8rem; }
 #install>.muted { margin:4px 0 15px; }
 #open-installer,#download-jar,#toggle,#skip { width:100%; flex-wrap:wrap; }
-#open-installer,#install-action { width:100%; margin-top:12px; min-height:44px; }
+#launch-installer,#install-action { width:100%; margin-top:12px; min-height:44px; }
 #download-jar { margin-top:8px; }
-#setup-panel { padding:12px 0 4px; border-top:1px solid var(--border); margin-top:14px; }
-.folder-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-.folder-head strong { font-size:1.05rem; }
-#setup-close { padding:4px 8px; margin-right:-6px; min-height:30px; font-size:.88rem; background:transparent; color:var(--accent); }
-#setup-panel label { display:block; margin-top:10px; }
-#setup-panel select,#new-instance { margin-top:5px; background:var(--surface); }
-#pick-folder { min-height:34px; font-size:.92rem; margin:8px 0 2px; padding:6px 14px; }
+#setup-panel { padding:2px 0 4px; }
+.folder-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:6px 0 2px; }
+#setup-close,#rescan { padding:4px 8px; margin-right:-6px; min-height:30px; font-size:.88rem; background:transparent; color:var(--accent); }
+#setup-close:hover:enabled,#rescan:hover:enabled { background:var(--soft); }
+#rescan { width:32px; height:32px; padding:0; }
+#setup-panel>label { display:block; margin-top:10px; }
+#setup-panel select,#new-instance { background:var(--surface); }
+#folder,#new-instance { margin-top:5px; }
+#folder-hint { margin:8px 0 0; font-size:.9rem; overflow-wrap:anywhere; }
+#pick-folder { margin:10px 0 0; width:100%; }
+#pick-folder.secondary { width:fit-content; max-width:100%; min-height:32px; font-size:.9rem; padding:6px 12px; }
 #changes { margin:12px 0; padding:12px 14px; border-radius:15px; background:var(--surface); font-size:.9rem; overflow-wrap:anywhere; }
 #change-path { font-weight:600; }
 #change-list { padding:0; margin:8px 0 0; list-style:none; }
@@ -111,7 +115,7 @@ details .fields { margin-top:12px; }
 #world-info[data-found=false]~#actions #toggle:enabled:hover { background:var(--accent); color:var(--on); }
 #connection-detail p { gap:14px; justify-content:space-between; padding:9px 0; color:var(--muted); }
 #connection-detail p + p { border-top:1px solid var(--border); }
-#connection-detail strong { color:var(--text); text-align:right; overflow-wrap:anywhere; font-weight:600; }
+#connection-detail strong { max-inline-size:65%; flex-shrink:0; color:var(--text); text-align:right; overflow-wrap:anywhere; font-weight:600; }
 #errors { white-space:pre-line; overflow-wrap:anywhere; padding:0 0 12px; }
 #skip { margin-bottom:10px; }
 #activity { margin-top:18px; }
@@ -125,3 +129,11 @@ details .fields { margin-top:12px; }
 }
 @media(max-width:285px) { .block,button small { display:none; } }
 @media(prefers-reduced-motion:reduce) { * { transition:none !important; } }
+
+.setup-download { display:grid; grid-template-columns:minmax(0,1fr) minmax(102px,35%); gap:8px; margin-top:8px; }
+#launch-installer,#save-installer { flex-wrap:wrap; }
+#save-installer { gap:6px; padding-inline:8px; }
+#installer-os { background:var(--surface); padding-inline:9px; font-size:.94rem; }
+#open-installer { min-height:34px; margin-top:7px; padding:5px 8px; color:var(--accent); background:transparent; font-size:.92rem; }
+#open-installer:hover:enabled { background:var(--soft); }
+@media(max-width:320px) { .setup-download { grid-template-columns:1fr; } }
