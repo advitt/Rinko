@@ -4,7 +4,7 @@ use std::cell::RefCell;
 mod actions;
 #[cfg(feature = "dev")]
 mod releases;
-#[cfg(feature = "dev")]
+#[cfg(all(feature = "dev", not(feature = "hub-standalone")))]
 mod install;
 
 #[cfg(feature = "dev")]
@@ -43,7 +43,7 @@ struct State {
     pending: Vec<Probe>,
     #[cfg(feature = "dev")]
     releases: releases::Feed,
-    #[cfg(feature = "dev")]
+    #[cfg(all(feature = "dev", not(feature = "hub-standalone")))]
     installer: install::Installer,
 }
 
@@ -106,7 +106,7 @@ struct Check {
     #[serde(default)]
     read_panel: bool,
     save_panel: Option<serde_json::Value>,
-    #[cfg(feature = "dev")]
+    #[cfg(all(feature = "dev", not(feature = "hub-standalone")))]
     install: Option<install::Operation>,
     #[cfg(feature = "dev")]
     open_installer: Option<InstallerRequest>,
@@ -232,6 +232,7 @@ impl exports::rintawa::engine::task_handler::Guest for Bridge {
             #[cfg(feature = "dev")]
             {
                 state.releases.tick();
+                #[cfg(not(feature = "hub-standalone"))]
                 state.installer.tick();
             }
             if state.declaration.is_none() {
@@ -375,7 +376,7 @@ impl State {
 
     fn begin(&mut self, query: u64, payload: &[u8]) -> Result<(), &'static str> {
         let check: Check = serde_json::from_slice(payload).map_err(|_| "invalid-port")?;
-        #[cfg(feature = "dev")]
+        #[cfg(all(feature = "dev", not(feature = "hub-standalone")))]
         if let Some(op) = check.install {
             reply(query, self.installer.handle(op, &self.releases));
             return Ok(());

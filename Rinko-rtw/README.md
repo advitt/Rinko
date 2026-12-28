@@ -28,3 +28,13 @@ python build-dev-kit.py --bundled
 cargo +1.99.1 test --locked --features dev
 python installer/tests/check_bundle.py build/dev/Rinko.rtw build/dev/text-roleplay-minecraft-dev.rtw build/dev/Rinko-Setup-Web.exe build/dev/Rinko-Setup-Linux.jar
 ```
+
+## Отдельное расширение для Хаба
+
+Обычная сборка `./build.ps1 -Dev` включает выбор папки и оба установщика. Она же входит в шаблон мира. Для отдельной карточки Хаба после полной сборки запустите `./build.ps1 -Dev -HubStandalone`. В `build/hub/Rinko.rtw` будут те же установщики Windows и Linux. Установка через папку и разрешение `file-access` в этот вариант не входят. Файлы полной сборки сохраняются в `build/dev`.
+
+Проверка двух вариантов и встроенных файлов
+
+```powershell
+python installer/tests/check_bundle.py build/dev/Rinko.rtw build/dev/text-roleplay-minecraft-dev.rtw build/dev/Rinko-Setup-Web.exe build/dev/Rinko-Setup-Linux.jar build/hub/Rinko.rtw
+```

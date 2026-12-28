@@ -193,12 +193,12 @@ async function startPanel() {
     toggle.classList.toggle('secondary', running);
     put(toggle, stoppingFailed ? msg('retryDisconnect') : running ? msg('disconnect') : permission ? msg('allowMinecraft') :
       !game ? msg('checkConnection') : empty ? msg('checkAgain') : msg('connect'));
-    element('world-info').hidden = running || permission;
+    element('world-info').hidden = running || permission || !game;
     element('world-info').dataset.found = String(!!game);
     const version=game?.modVersion;
     put(element('world-label'), game
       ? () => t('worldFound') + (version ? ' · Rinko ' + version : '')
-      : permission ? '' : msg('waitingPort',{port:port.value}));
+      : '');
     showInstall?.(!!game, running, busy);
     element('pair-fields').hidden = !game;
     for (const id of ['motion-setting','reactions-setting']) element(id).hidden = !RINTAWA_DEV || !game;

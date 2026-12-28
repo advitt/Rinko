@@ -19,6 +19,8 @@ pub enum Operation {
     Selection,
     Targets {
         root: String,
+        #[serde(default)]
+        direct: bool,
     },
     Preview {
         root: String,
@@ -369,7 +371,56 @@ fn check_instance(root: &str, target: &Target) -> Result<()> {
     Ok(())
 }
 
-fn discover(root: &str) -> Result<Vec<Target>> {
+// The quick installer receives one directory from the system picker. A
+// launcher's whole library is never an implicit selection of one child.
+fn selected_mods(
+    label: &str,
+    profile: Option<&str>,
+    recognized: bool,
+    is_dir: impl Fn(&str) -> bool,
+) -> Result<&'static str> {
+    if label.eq_ignore_ascii_case("mods") {
+        return Ok("");
+    }
+    let mut paths = ["mods", ".minecraft/mods", "minecraft/mods", "instance/mods"]
+        .into_iter()
+        .filter(|path| is_dir(path));
+    if let Some(path) = paths.next() {
+        return if paths.next().is_some() {
+            Err("choose-instance")
+        } else {
+            Ok(path)
+        };
+    }
+    let mut nested = [
+        (".minecraft", ".minecraft/mods"),
+        ("minecraft", "minecraft/mods"),
+        ("instance", "instance/mods"),
+    ]
+    .into_iter()
+    .filter(|(base, _)| is_dir(base) && !is_dir(&join(base, "Instances")));
+    if let Some((_, path)) = nested.next() {
+        return if nested.next().is_some() {
+            Err("choose-instance")
+        } else {
+            Ok(path)
+        };
+    }
+    if profile == Some("prism") {
+        return Ok(".minecraft/mods");
+    }
+    if profile.is_some()
+        || recognized
+        || is_dir("saves")
+        || label.eq_ignore_ascii_case(".minecraft")
+        || (label.eq_ignore_ascii_case("minecraft") && !is_dir("Instances"))
+    {
+        return Ok("mods");
+    }
+    Err("choose-instance")
+}
+
+fn discover(root: &str, direct: bool) -> Result<Vec<Target>> {
     let label = root_label(root)?;
     let mut result = Vec::new();
     let mut add = |title: String, path: String, instance: String, hint: &'static str| {
@@ -395,6 +446,35 @@ fn discover(root: &str) -> Result<Vec<Target>> {
             });
         }
     };
+    if direct {
+        let profile = marker(root, "");
+        let path = selected_mods(
+            &label,
+            profile.map(|(_, kind)| kind),
+            fs::metadata(root, "options.txt").is_ok()
+                || LAUNCH_FILES
+                    .iter()
+                    .any(|name| fs::metadata(root, name).is_ok()),
+            |path| dir(root, path),
+        )?;
+        let base = path.strip_suffix("/mods").unwrap_or("");
+        let instance = if profile.is_some() { "" } else { base };
+        let official = !path.is_empty()
+            && LAUNCH_FILES
+                .iter()
+                .any(|name| fs::metadata(root, &join(instance, name)).is_ok());
+        add(
+            label,
+            path.into(),
+            instance.into(),
+            if official { "minecraft" } else { "" },
+        );
+        // Multiple official profiles can point to the same physical mods folder.
+        // Prefer a matching Fabric profile, preserving its validation at commit.
+        result.sort_by_key(|target| !target.compatible);
+        result.truncate(1);
+        return Ok(result);
+    }
     if label.eq_ignore_ascii_case("mods") {
         add(label, "".into(), "".into(), "");
         return Ok(result);
@@ -1041,10 +1121,10 @@ impl Installer {
                     fs::Selection::Granted(id) => Ok(json!({"root":id})),
                 }
             }
-            Operation::Targets { root } => {
+            Operation::Targets { root, direct } => {
                 self.plan = None;
                 self.targets.remove(&root);
-                let rows = discover(&root)?;
+                let rows = discover(&root, direct)?;
                 let view = json!({"targets":rows.iter().map(Target::view).collect::<Vec<_>>()});
                 self.targets.insert(root, rows);
                 Ok(view)
@@ -1148,6 +1228,37 @@ impl Installer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selected_folder_is_the_only_target() {
+        let pick =
+            |name: &str, dirs: &[&str]| selected_mods(name, None, false, |p| dirs.contains(&p));
+        assert_eq!(pick("mods", &[]), Ok(""));
+        assert_eq!(pick("Rinko", &["mods"]), Ok("mods"));
+        assert_eq!(
+            pick("Rinko", &["minecraft", "minecraft/mods"]),
+            Ok("minecraft/mods")
+        );
+        assert_eq!(pick("Rinko", &[".minecraft"]), Ok(".minecraft/mods"));
+        assert_eq!(pick("Rinko", &["instance/mods"]), Ok("instance/mods"));
+        assert_eq!(pick("minecraft", &[]), Ok("mods"));
+        assert_eq!(
+            selected_mods("Fresh", Some("prism"), false, |_| false),
+            Ok(".minecraft/mods")
+        );
+        assert_eq!(
+            pick("instances", &["A/mods", "B/mods"]),
+            Err("choose-instance")
+        );
+        assert_eq!(pick("Downloads", &[]), Err("choose-instance"));
+        assert_eq!(
+            pick("A", &["mods", ".minecraft/mods"]),
+            Err("choose-instance")
+        );
+        assert_eq!(
+            pick("CurseForge", &["minecraft", "minecraft/Instances"]),
+            Err("choose-instance")
+        );
+    }
     #[test]
     fn names_stay_local() {
         for s in [

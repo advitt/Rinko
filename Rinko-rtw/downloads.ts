@@ -1,9 +1,11 @@
 import { desktopButton, embeddedInstaller } from './desktop';
 import { getLocale } from '@rintawa/bridge';
 import { msg, put, t } from './i18n';
-import { listReleases, origins, readJar, type Offer } from './releases';
+import { listReleases, origins, type Offer } from './releases';
 import { setupInstaller } from './install';
 import { encodeBytes, type Client, type AssetRef } from '@rintawa/bridge';
+
+declare const RINKO_HUB_STANDALONE: boolean;
 
 type Download = Pick<Offer,'size' | 'digest'> & { read: (progress: (n:number) => void) => Promise<Uint8Array> };
 
@@ -31,27 +33,30 @@ async function prepare(client: Client, file: Download, progress: (n: number) => 
 }
 
 export function setupDownloads(client: Client) {
-  const panel = document.getElementById('install')!;
+  const panel = document.getElementById('install') as HTMLDetailsElement;
   const picker = document.getElementById('release') as HTMLSelectElement;
   const setupVersion = document.getElementById('setup-version')!;
   const releaseLabel = document.querySelector<HTMLLabelElement>('label[for="release"]')!;
-  const open = document.getElementById('open-installer') as HTMLButtonElement;
   const launch=document.getElementById('launch-installer') as HTMLButtonElement;
   const save=document.getElementById('save-installer') as HTMLButtonElement;
   const platform=document.getElementById('installer-os') as HTMLSelectElement;
   platform.value=/Linux/i.test(navigator.platform||navigator.userAgent)?'linux':'windows';
-  const jar = document.getElementById('download-jar') as HTMLButtonElement;
   const label = document.getElementById('download-notice')!;
   const meter = document.getElementById('download-progress') as HTMLProgressElement;
-  const more = document.getElementById('show-install') as HTMLButtonElement;
   const check = document.getElementById('check-releases') as HTMLButtonElement;
   const message = document.getElementById('release-note')!;
   let versions: Offer[] = [];
   let checkedOnce = false, selected = '', retryAt = 0;
   let checking = false, pendingAccess = 0;
-  let working = false, expanded = false, found = false;
+  let working = false, found = false, collapsed = false;
   const prepared = new Map<string,AssetRef>();
-  const installer=setupInstaller(client,()=>versions[picker.selectedIndex],lock);
+  const installer = typeof RINKO_HUB_STANDALONE !== 'undefined' && RINKO_HUB_STANDALONE
+    ? undefined
+    : setupInstaller(client,()=>versions[picker.selectedIndex],lock,()=>{
+        cancelLaunch();
+        label.dataset.state='';
+        put(label,'');
+      });
   const version=()=>versions[picker.selectedIndex]?.version || launch.dataset.defaultVersion || '';
   const cancelLaunch=desktopButton(client,panel,launch,version,label,lock);
   function platformLabel(){
@@ -70,7 +75,7 @@ export function setupDownloads(client: Client) {
     }
     if (selected && entries.some(v => v.version === selected)) picker.value = selected;
     else selected = '';
-    sizes();
+    resetSelection();
   }
   function showWarning(code: string) {
     const deadline=retryAt>Date.now() ? retryAt : 0;
@@ -124,54 +129,51 @@ export function setupDownloads(client: Client) {
       setTimeout(()=>void refresh(true,true),0);
     }
   });
-  function sizes() {
-    installer.reset();
-    const release = versions[picker.selectedIndex];
-    put(document.getElementById('jar-size')!,release ? () => {
-      const size = (release.size / 1048576).toLocaleString(getLocale(), { minimumFractionDigits:1,maximumFractionDigits:1 });
-      return 'JAR · '+size+' '+t('mb');
-    } : '');
+  function resetSelection() {
+    installer?.reset();
     if (!working && label.dataset.state !== 'saved') put(label, '');
   }
-  picker.onchange = () => { cancelLaunch(); selected = picker.value; label.dataset.state = ''; sizes(); lock(false); };
-  function show(detected: boolean, running: boolean, discovering = false) {
-    found = detected;
-    panel.hidden = running || (found && !expanded && !working);
-    if (!panel.hidden && !discovering && !working) {
-      if (!checkedOnce) void refresh(false);
-    }
-    more.hidden = running || !found;
-    put(more, panel.hidden ? msg('setupMod') : msg('hideSetup'));
-    more.setAttribute('aria-expanded', String(!panel.hidden));
+  picker.onchange = () => { cancelLaunch(); selected = picker.value; label.dataset.state = ''; resetSelection(); lock(false); };
+  function checkIfVisible() {
+    if (!panel.hidden && panel.open && !checkedOnce && !working) void refresh(false);
   }
-  more.onclick = () => { expanded = !expanded; show(found,false); };
-
+  // Only change the default on a world transition. Discovery polls must not
+  // reopen the section or hide an installation awaiting confirmation.
+  panel.querySelector('summary')!.addEventListener('click',()=>{
+    if (!found) collapsed=panel.open;
+  });
+  panel.ontoggle=()=>{
+    if (!panel.open) cancelLaunch();
+    checkIfVisible();
+  };
+  function show(detected:boolean, running:boolean, discovering=false) {
+    if (found!==detected && !working && !installer?.visible) panel.open=!detected&&!collapsed;
+    found=detected;
+    panel.hidden=running;
+    if (!discovering) checkIfVisible();
+  }
   function lock(value:boolean) {
     working=value;
-    more.disabled=value;
     check.disabled=value || checking;
-    open.disabled=save.disabled=launch.disabled=platform.disabled=value||checking;
-    picker.disabled=jar.disabled=open.disabled||!versions.length;
-    installer.enable(!jar.disabled,open.disabled);
+    save.disabled=launch.disabled=platform.disabled=value||checking;
+    picker.disabled=value||checking||!versions.length;
+    installer?.enable(!picker.disabled);
   }
-  async function download(desktop=false) {
-    const offer=versions[picker.selectedIndex];
-    if(working || checking || (!desktop&&!offer))return;
+  async function download() {
+    if(working || checking)return;
+    installer?.reset();
     cancelLaunch();
     const linux=platform.value==='linux';
     const suffix=document.documentElement.style.colorScheme==='dark'?'_dark':'';
-    const name=desktop?'Rinko-Setup'+(linux?'-Linux':'')+(version()?'-'+version():'')+suffix+(linux?'.jar':'.exe'):
-      'rinko-'+offer.version+'.jar';
+    const name='Rinko-Setup'+(linux?'-Linux':'')+(version()?'-'+version():'')+suffix+(linux?'.jar':'.exe');
     lock(true);
     label.dataset.state='';
-    put(label, msg(desktop?'preparing':'downloading'));
+    put(label, msg('preparing'));
     meter.hidden = false;
     meter.value = 0;
     let key = '';
     try {
-      const file: Download = desktop?await embeddedInstaller(linux):{
-        size:offer.size, digest:offer.digest, read:progress => readJar(client, offer, progress),
-      };
+      const file: Download = await embeddedInstaller(linux);
       key = file.digest;
       const reference = prepared.get(key) ?? await prepare(client, file, n => { meter.value = n; });
       prepared.set(key,reference);
@@ -186,8 +188,8 @@ export function setupDownloads(client: Client) {
         }
         if (status === 'idle') put(label, msg('downloadCancelled'));
         else if (status === 'ready') {
-          if(desktop) label.dataset.state='saved';
-          put(label, desktop?msg(linux?'savedLinux':'savedWindows',{name}):msg('manualInstall'));
+          label.dataset.state='saved';
+          put(label, msg(linux?'savedLinux':'savedWindows',{name}));
         } else {
           prepared.delete(key);
           put(label, msg('saveCancelled'));
@@ -196,13 +198,6 @@ export function setupDownloads(client: Client) {
       }
     } catch (error) {
       label.dataset.state = 'error';
-      if (error instanceof Error && error.message==='permission-required') {
-        put(label, msg('downloadPermission'));
-        await client.request('ui.request-permissions',{
-          componentId:'backend',runtime:['http-request'],httpOrigins:origins,secretRead:[],
-        }).catch(()=>{});
-        return;
-      }
       const code = (error as {code?:string})?.code;
       if (code === 'permission-denied' || code === 'forbidden') {
         put(label, msg('assetPermission'));
@@ -211,26 +206,12 @@ export function setupDownloads(client: Client) {
         }).catch(() => {});
         return;
       }
-      const reason = error instanceof Error ? error.message : '';
-      if (desktop) put(label,msg('installerFailed'));
-      else if (reason === 'unreachable')
-        put(label, msg('githubConnection'));
-      else if (reason === 'bad-payload' || reason === 'invalid-response')
-        put(label, msg('verifyFailed'));
-      else if (reason === 'release-limit')
-        put(label, msg('jarLimit'));
-      else if (reason === 'release-forbidden')
-        put(label, msg('jarDenied'));
-      else if (!prepared.has(key))
-        put(label, msg('jarFailed'));
-      else put(label, msg('saveFailed'));
+      put(label,msg('installerFailed'));
     } finally {
       meter.hidden = true;
       lock(false);
-      if (found && !panel.hidden) expanded = true;
     }
   }
-  save.onclick=()=>void download(true);
-  jar.onclick = () => void download();
+  save.onclick=()=>void download();
   return show;
 }

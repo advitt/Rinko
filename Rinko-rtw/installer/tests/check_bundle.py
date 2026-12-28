@@ -9,12 +9,23 @@ import sys
 from zipfile import ZipFile
 
 
-def check(extension, template, windows, linux):
+def check(extension, template, windows, linux, standalone=None):
     with ZipFile(template) as world, ZipFile(extension) as panel:
         assert world.testzip() is None and panel.testzip() is None
         assert world.read("extensions/minecraft.rtw") == extension.read_bytes()
         html = panel.read("web/index.html")
         assert b'__SETUP_VERSION__' not in html and b'id="launch-installer"' in html
+        assert b'file-access' in panel.read("manifest.toml") and b'id="open-installer"' in html
+        if standalone:
+            with ZipFile(standalone) as hub:
+                assert hub.testzip() is None
+                assert hub.read("manifest.toml") == panel.read("manifest.toml").replace(b', "file-access"', b'')
+                page = hub.read("web/index.html")
+                assert b'id="open-installer"' not in page and b'data-i18n="guideFolder"' not in page
+                assert b'id="launch-installer"' in page and b'id="save-installer"' in page
+                assert b'file-access' not in hub.read("web/main.js")
+                for name in ("web/windows-installer.js", "web/linux-installer.js"):
+                    assert hub.read(name) == panel.read(name)
         for platform, path, magic in (("windows", windows, b"MZ"), ("linux", linux, b"PK")):
             module = panel.read(f"web/{platform}-installer.js")
             # Parse the JavaScript without running it. Catch broken module syntax

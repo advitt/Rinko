@@ -9,6 +9,7 @@ license = "GPL-3.0-only"
 crate-type = ["cdylib"]
 
 [features]
+hub-standalone = ["dev"]
 dev = ["dep:zip", "dep:sha2"]
 
 [dependencies]

@@ -77,23 +77,18 @@ function host() {
       if (arg.install) {
         const op=arg.install;
         mock.installerRequests.push(op);
-        if(op.op==='roots')return reply({roots:mock.picked?[{id:'r1',name:'instances'},{id:'r2',name:'profiles'}]:[]});
         if(op.op==='pick')return reply({pending:true});
-        if(op.op==='selection'){if(mock.cancelPick)return reply({cancelled:true});mock.picked=true;return reply({root:'r1'});}
-        if(op.op==='targets')return reply({targets:op.root==='r1'?[
-          {title:'Море',mode:'existing',create:false,launcher:'curse',path:'A/mods',compatible:true},
-          {title:'Дом у озера',mode:'existing',create:false,launcher:'prism',path:'lake/.minecraft/mods',compatible:true},
-          {title:'',mode:'prism',create:true,launcher:'',path:'',compatible:true}
-        ]:[
-          {title:'Другая версия',mode:'existing',create:false,launcher:'modrinth',path:'B/mods',compatible:false},
-          {title:'Лес',mode:'existing',create:false,launcher:'modrinth',path:'C/mods',compatible:true},
-          {title:'',mode:'modrinth',create:true,launcher:'modrinth',path:'',compatible:true}
-        ]});
+        if(op.op==='selection')return reply(mock.cancelPick?{cancelled:true}:{root:mock.folder||'prism'});
+        if(op.op==='targets'){
+          if(!op.direct)throw Error('Expected a single folder');
+          if(op.root==='instances')return reply({error:'choose-instance'});
+          return reply({targets:[{mode:'existing',path:op.root==='mods'?'':'.minecraft/mods',compatible:op.root!=='wrong'}]});
+        }
         if(op.op==='preview'){mock.done=false;return reply({ticket:4});}
         if(op.op==='confirm'){mock.done=true;return reply({ticket:4});}
         if(op.op==='status' && mock.done && !mock.lostStatus){mock.lostStatus=true;return [];}
         if(op.op==='status')return reply(mock.done?{phase:'done',path:'instances/Дом у озера/.minecraft/mods'}:
-          {phase:'ready',path:'instances/Дом у озера/.minecraft/mods',install:['rinko-0.2.83-hug.12.jar','byakushiki-0.2.5.jar'],
+          {phase:'ready',path:mock.folder==='mods'?'mods':'Дом у озера/.minecraft/mods',install:['rinko-0.2.83-hug.12.jar','byakushiki-0.2.5.jar'],
            backup:['rinko-0.2.83-hug.11.jar'],keep:['fabric-api-0.116.9+1.21.1.jar']});
         throw Error(op.op);
       }
@@ -154,6 +149,11 @@ async function test(page) {
       }
     `],
   });
+  for(const [os,magic] of [['windows','MZ'],['linux','PK']]){
+    const bytes=Buffer.from(magic+'installer');
+    const digest='sha256:'+require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+    files['/'+os+'-installer.js']=['text/javascript','export default '+JSON.stringify({digest,size:bytes.length,base64:bytes.toString('base64')})];
+  }
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => {
@@ -287,7 +287,14 @@ async function test(page) {
   assert.equal(await page.evaluate(() => mock.sent.length), 4);
   await page.evaluate(() => { mock.online = false; });
   await click('refresh');
-  assert.match(await label('world-label'), /Жду запуска мира/);
+  assert.equal(await label('world-label'),'');
+  assert.ok(await page.isHidden('#world-info'));
+  await page.click('#install-title');
+  assert.ok(await page.isHidden('#launch-installer'));
+  await click('refresh');
+  assert.ok(await page.isHidden('#launch-installer'));
+  await page.click('#install-title');
+  assert.ok(await page.isVisible('#launch-installer'));
   assert.equal(await value('conversation'), 'c');
   await page.evaluate(() => { mock.online = true; mock.bots = []; });
   await click('refresh');
@@ -374,7 +381,7 @@ async function test(page) {
   assert.ok(await page.isVisible('#install'));
   assert.equal(await page.locator('#release option').count(),0);
   assert.match(await label('release-note'),/разрешите доступ/);
-  for (const id of ['release','download-jar']) assert.ok(await page.isDisabled('#'+id));
+  for (const id of ['release','open-installer']) assert.ok(await page.isDisabled('#'+id));
   assert.ok(await page.isVisible('#open-installer'));
   assert.ok(await page.isEnabled('#launch-installer'));
   assert.equal(await page.locator('#save-installer').count(),1);
@@ -397,112 +404,83 @@ async function test(page) {
   assert.ok(await page.isHidden('#setup-panel'));
   assert.ok(await page.isHidden('#setup-version'));
   assert.ok(await page.isVisible('#release'));
-  await page.click('#open-installer');
-  await page.waitForFunction(()=>!document.querySelector('#pick-folder').disabled);
-  assert.deepEqual(await page.evaluate(()=>mock.installerRequests.map(r=>r.op)),['roots']);
-  assert.ok(await page.isVisible('#launcher'));
-  await page.waitForSelector('#setup-panel');
+  assert.equal(await page.locator('#download-jar,#launcher,#instance,#new-instance').count(),0);
   await page.evaluate(()=>{mock.cancelPick=true;});
+  await page.click('#open-installer');
+  await page.waitForSelector('#open-installer:enabled');
+  assert.ok(await page.isHidden('#setup-panel'));
+  assert.deepEqual(await page.evaluate(()=>mock.installerRequests.map(r=>r.op)),['pick','selection']);
+  await page.evaluate(()=>{mock.cancelPick=false;mock.folder='instances';});
+  await page.click('#open-installer');
+  await page.waitForSelector('#setup-note[data-state=error]');
+  assert.match(await label('setup-note'),/папку сборки/);
+  assert.ok(await page.isHidden('#install-action'));
+  await page.evaluate(()=>{mock.folder='wrong';});
   await page.click('#pick-folder');
-  await page.waitForFunction(()=>!document.querySelector('#pick-folder').disabled);
-  assert.ok(await page.isDisabled('#instance'));
-  await page.evaluate(()=>{mock.cancelPick=false;});
+  await page.waitForSelector('#setup-note[data-state=error]');
+  assert.match(await label('setup-note'),/Fabric Loader/);
+  assert.ok(await page.isHidden('#install-action'));
+  await page.evaluate(()=>{mock.folder='prism';});
   await page.click('#pick-folder');
-  await page.waitForFunction(()=>!document.querySelector('#instance').disabled);
-  assert.equal(await value('launcher'),'prism');
-  await page.selectOption('#launcher','modrinth');
-  assert.equal(await label('instance option:checked'),'Лес');
-  assert.equal(await page.locator('#instance option:disabled').count(),1);
-  await page.click('#install-action');
-  await page.waitForSelector('#changes');
-  assert.deepEqual(await page.evaluate(()=>mock.installerRequests.filter(r=>r.op==='preview').map(r=>[r.root,r.target])),[['r2',1]]);
-  await page.selectOption('#launcher','prism');
-  assert.ok(await page.isHidden('#changes'));
-  assert.equal(await label('instance option:checked'),'Дом у озера');
-  await page.selectOption('#instance','1');
-  assert.ok(await page.isVisible('#new-instance'));
-  await page.selectOption('#instance','0');
-  await page.click('#install-action');
   await page.waitForSelector('#changes');
   assert.match(await label('changes'),/В копию/);
-  assert.deepEqual(await page.evaluate(()=>mock.installerRequests.filter(r=>r.op==='preview').map(r=>[r.root,r.target])),[['r2',1],['r1',1]]);
+  assert.deepEqual(await page.evaluate(()=>mock.installerRequests.filter(r=>r.op==='preview').map(r=>[r.root,r.target])),[['prism',0]]);
+  await page.click('#install-title');
+  await click('refresh');
+  assert.ok(await page.isHidden('#changes'));
+  await page.click('#install-title');
+  assert.ok(await page.isVisible('#changes'));
   const beforeSwitch=await page.evaluate(()=>mock.installerRequests.length);
   for(const locale of locales) {
     const strings=await setLocale(locale);
     assert.equal(await label('install-action'),strings.updateBackup);
     assert.ok((await label('changes')).includes(strings.backUp));
-    assert.ok((await label('instance')).includes(strings.prism));
-    assert.equal(await value('instance'),'0');
-    assert.equal(await label('change-path'),'instances/Дом у озера/.minecraft/mods');
+    assert.equal(await label('change-path'),'Дом у озера/.minecraft/mods');
   }
   assert.equal(await page.evaluate(()=>mock.installerRequests.length),beforeSwitch);
   assert.equal(await page.evaluate(()=>mock.done),false);
   await page.selectOption('#release','0.2.83-hug.12');
   assert.ok(await page.isHidden('#changes'));
-  await page.click('#install-action');
+  assert.ok(await page.isHidden('#install-action'));
+  await page.evaluate(()=>{mock.folder='mods';});
+  await page.click('#open-installer');
   await page.waitForSelector('#changes');
+  assert.equal(await label('change-path'),'mods');
+  assert.equal(await page.evaluate(()=>mock.installerRequests.filter(r=>r.op==='preview').at(-1).id),6);
   await page.click('#install-action');
   await page.waitForSelector('#setup-note[data-state=done]');
   assert.equal(await page.evaluate(()=>mock.installerRequests.filter(r=>r.op==='confirm').length),1);
   await page.click('#setup-close');
   await page.evaluate(()=>{mock.cancelDownload=true;});
 
-  assert.ok(await page.isEnabled('#download-jar'));
-  await page.click('#download-jar');
-  await page.waitForFunction(() => !document.querySelector('#download-jar').disabled);
-  assert.equal(await page.evaluate(() => mock.download),'rinko-0.2.83-hug.12.jar');
+  await page.selectOption('#installer-os','windows');
+  await page.click('#save-installer');
+  await page.waitForSelector('#save-installer:enabled');
+  assert.match(await page.evaluate(()=>mock.download),/^Rinko-Setup-0\.2\.83-hug\.12(_dark)?\.exe$/);
   assert.match(await label('download-notice'),/отменено/);
-  await page.selectOption('#release','0.2.83-hug.15');
-  await page.evaluate(()=>{mock.cancelDownload=false;window.setTheme('dark');});
-
-  await page.click('#download-jar');
-  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
-  assert.equal(await page.evaluate(()=>mock.download),'rinko-0.2.83-hug.15.jar');
-  assert.match(await label('download-notice'),/Замените .*mods/);
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await page.click('#check-releases');
-  await page.waitForFunction(()=>!document.querySelector('#check-releases').disabled);
-  assert.match(await label('release'),/main/);
-  assert.equal(await value('release'),'0.2.83-hug.15');
-  assert.equal(await page.locator('#release option').count(),5);
-  assert.match(await label('release'),/dev/);
-  await page.selectOption('#release','0.2.83-hug.14');
-  await page.click('#download-jar');
-  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
-  assert.equal(await page.evaluate(()=>mock.download),'rinko-0.2.83-hug.14.jar');
-  assert.equal(await page.evaluate(()=>mock.remoteId),4);
+  await page.evaluate(()=>{mock.cancelDownload=false;window.setTheme('dark');mock.badHash=true;});
+  await page.selectOption('#installer-os','linux');
+  await page.click('#save-installer');
+  await page.waitForSelector('#download-notice[data-state=error]');
+  await page.evaluate(()=>{mock.badHash=false;});
+  await page.click('#save-installer');
+  await page.waitForSelector('#download-notice[data-state=saved]');
+  assert.equal(await page.evaluate(()=>mock.download),'Rinko-Setup-Linux-0.2.83-hug.12_dark.jar');
   await page.selectOption('#release','0.3.0');
-  assert.equal(await page.locator('#download-kit').count(),0);
-  await page.evaluate(()=>{mock.limited=true;mock.jarAttempts=0;});
-  await page.click('#download-jar');
-  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
-  assert.match(await label('download-notice'),/Лимит GitHub\. Повторите/);
-  assert.equal(await page.evaluate(()=>mock.jarAttempts),1);
-  await page.evaluate(()=>{mock.limited=false;});
-  await page.evaluate(()=>{mock.corrupt=true;mock.download='';});
-  await page.click('#download-jar');
-  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
-  assert.equal(await page.evaluate(()=>mock.download),'');
-  assert.match(await label('download-notice'),/проверку/);
-  await page.evaluate(()=>{mock.corrupt=false;mock.dropOnce=true;mock.jarAttempts=0;});
-  await page.click('#download-jar');
-  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
-  assert.equal(await page.evaluate(()=>mock.download),'rinko-0.3.0.jar');
-  assert.equal(await page.evaluate(()=>mock.jarAttempts),2);
   await page.evaluate(()=>{mock.disconnected=true;});
   await page.click('#check-releases');
   await page.waitForFunction(()=>document.querySelector('#release-note').textContent.includes('недоступен'));
   assert.equal(await page.locator('#release option').count(),5);
   assert.equal(await value('release'),'0.3.0');
   assert.match(await label('release-note'), /сохранённый список/);
-  for (const id of ['release','open-installer','download-jar']) assert.ok(await page.isEnabled('#'+id));
+  for (const id of ['release','open-installer','save-installer']) assert.ok(await page.isEnabled('#'+id));
   await page.evaluate(()=>{mock.disconnected=false; mock.empty=true;});
   await page.click('#check-releases');
   await page.waitForFunction(()=>document.querySelector('#release-note').textContent.includes('пока нет'));
-  assert.ok(await page.isDisabled('#download-jar'));
+  assert.ok(await page.isDisabled('#open-installer'));
   await page.evaluate(()=>{mock.empty=false;});
   await page.click('#check-releases');
-  await page.waitForFunction(()=>!document.querySelector('#download-jar').disabled);
+  await page.waitForFunction(()=>!document.querySelector('#open-installer').disabled);
   assert.equal(await value('release'),'0.2.83-hug.16');
   const beforeLimit = await page.evaluate(()=>{
     mock.cache={entries:[{id:0,channel:'dev',version:'0.2.83-hug.12',size:1880544,digest:'sha256:'+'a'.repeat(64)}],
@@ -513,20 +491,20 @@ async function test(page) {
   await page.waitForFunction(()=>document.querySelector('#release-note').textContent.includes('Лимит GitHub'));
   assert.equal(await page.evaluate(()=>mock.manual),true);
   assert.equal(await value('release'),'0.2.83-hug.12');
-  assert.ok(await page.isEnabled('#download-jar'));
+  assert.ok(await page.isEnabled('#open-installer'));
   assert.match(await label('release-note'),/до .*проверенная hug\.12/);
   await page.click('#check-releases');
   assert.equal(await page.evaluate(()=>mock.releaseChecks),beforeLimit+1);
   await page.evaluate(()=>{ mock.bots=[]; mock.online=true; mock.players=['Alex']; });
   await page.waitForFunction(() => document.querySelector('#world-label').textContent.includes('Мир найден'),null,{timeout:6500});
   await idle();
-  assert.ok(await page.isHidden('#install'));
+  assert.ok(await page.isHidden('#launch-installer'));
   assert.match(await label('hint'),/Создайте бота командой \/bot spawn/);
   await page.evaluate(()=>{ mock.bots=[{id:'new-id',name:'NewBot'}]; });
   await page.waitForFunction(()=>document.querySelector('#bots').value==='new-id',null,{timeout:6500});
   assert.equal(await page.evaluate(() => mock.sent.length),sent);
-  await page.click('#show-install');
-  assert.ok(await page.isVisible('#install'));
+  await page.click('#install-title');
+  assert.ok(await page.isVisible('#launch-installer'));
   assert.deepEqual(errors, []);
   console.log('Minecraft panel OK');
 }

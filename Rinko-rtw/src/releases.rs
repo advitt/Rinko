@@ -208,6 +208,7 @@ impl Drop for Feed {
         self.close();
     }
 }
+#[cfg(not(feature = "hub-standalone"))]
 impl Feed {
     pub(super) fn selected(&self, id: u64) -> Result<super::install::Source> {
         let e = self
@@ -248,7 +249,9 @@ impl Feed {
             .is_none()
             .then(|| std::mem::take(&mut self.data)))
     }
+}
 
+impl Feed {
     fn close(&mut self) {
         if let Some(id) = self.request.take() {
             let _ = http::close(id);

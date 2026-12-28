@@ -28,8 +28,8 @@
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1.5 7M20 4v6h-6"/></svg>
       </button>
     </header>
-    <section id="install" hidden aria-labelledby="install-title">
-      <div class="install-head"><h2 id="install-title" data-i18n="modHeading">Minecraft mod</h2><span class="platform">Fabric</span></div>
+    <details id="install" open hidden>
+      <summary class="install-head"><span id="install-title" data-i18n="modHeading">Minecraft mod</span><span class="platform">Fabric</span></summary>
       <p class="muted">Java 21 · Fabric Loader 0.16.7+</p>
       <div class="release-head">
         <label for="release" hidden data-i18n="modVersion">Rinko version</label>
@@ -54,24 +54,15 @@
           <option value="windows">Windows</option><option value="linux">Linux</option>
         </select>
       </div>
-      <button id="open-installer" type="button" disabled aria-expanded="false" aria-controls="setup-panel">
+      <button id="open-installer" type="button" disabled aria-controls="setup-panel" data-title="folderHint">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
         <span data-i18n="inlineSetup">Install without the app</span>
       </button>
       <div id="setup-panel" hidden>
         <div class="folder-head">
-          <label for="launcher" data-i18n="launcher">Launcher</label>
-          <button type="button" id="setup-close" data-aria-label="closeSetup" aria-label="Close installer" data-i18n="collapse">Collapse</button>
+          <button type="button" id="pick-folder" data-i18n="otherFolder">Another folder…</button>
+          <button type="button" id="setup-close" data-i18n="collapse">Collapse</button>
         </div>
-        <select id="launcher"></select>
-        <div class="folder-head">
-          <label for="instance" data-i18n="instance">Instance</label>
-          <button type="button" id="rescan" data-aria-label="rescan" data-title="rescan" aria-label="Refresh instances"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-2m0 5v-5h5"/></svg></button>
-        </div>
-        <select id="instance" disabled></select>
-        <p class="muted" id="folder-hint"></p>
-        <button type="button" id="pick-folder" disabled>Choose folder</button>
-        <label id="folder-label" hidden><span data-i18n="folder">Folder</span><select id="folder"></select></label>
-        <label id="new-label" hidden><span data-i18n="name">Name</span><input id="new-instance" value="Rinko" maxlength="48" autocomplete="off"></label>
         <section id="changes" hidden>
           <p id="change-path"></p>
           <ul id="change-list"></ul>
@@ -80,10 +71,6 @@
         <progress hidden id="install-progress" max="100" data-aria-label="installingMods" aria-label="Installing mods"></progress>
         <button id="install-action" type="button" hidden data-i18n="checkInstance">Check instance</button>
       </div>
-      <button id="download-jar" disabled type="button" data-title="saveJar" title="Download JAR for manual installation">
-        <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5V7Zm0 0 9 5 9-5M12 12v10M7 5l9 5"/></svg>
-        <span data-i18n="modOnly">Mod only</span><small id="jar-size"></small>
-      </button>
       <progress id="download-progress" max="100" data-aria-label="preparing" aria-label="Preparing file" hidden></progress>
       <p id="download-notice" role="status"></p>
       <details class="guide">
@@ -91,17 +78,12 @@
         <ol>
           <li data-i18n="quitGame">Close Minecraft and your launcher.</li>
           <li data-i18n="guideSetup">Download the installer and open it once. Minimize it to reopen it from Rinko.</li>
-          <li data-i18n="guideFolder">Choose a launcher and grant access to its instances folder or the game folder.</li>
-          <li data-i18n="guideConfirm">Choose an existing instance, create one or save a modpack to import. Review the changes and confirm.</li>
-          <li data-i18n="guideManual">For manual installation, choose “Mod only”. Remove the old Rinko and tungstenbot JARs. Place Rinko, byakushiki-0.2.5.jar and Fabric API for 1.21.1 in mods.</li>
+          <li data-i18n="guideFolder">Without the app, select your instance folder or its mods folder. Check the changes and confirm.</li>
           <li data-i18n="guideJoin">Allow access in the panel and enter a Minecraft world.</li>
         </ol>
       </details>
-    </section>
-    <div id="world-info" hidden>
-      <span id="world-label"></span>
-      <button id="show-install" hidden aria-controls="install" type="button" data-i18n="downloadMod">Download mod</button>
-    </div>
+    </details>
+    <div id="world-info" hidden><span id="world-label"></span></div>
     <section id="setup" data-aria-label="connection" aria-label="Connection">
       <div class="fields" id="pair-fields">
         <label class="wide"><span data-i18n="rintawaChat">Rintawa chat</span><select id="conversation" disabled><option value="" data-i18n="loadingChats">Loading chats…</option></select></label>

@@ -1,4 +1,4 @@
-param([switch]$Dev, [string]$Esbuild, [string]$BlockCatalog)
+param([switch]$Dev, [switch]$HubStandalone, [string]$Esbuild, [string]$BlockCatalog)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -18,8 +18,10 @@ if ($BlockCatalog) {
         throw 'Unexpected Minecraft 1.21.1 block catalog'
     }
 }
-$features = if ($Dev) { @('--features', 'dev') } else { @() }
-$output = if ($Dev) { 'build/dev' } else { 'build' }
+if ($HubStandalone -and !$Dev) { throw 'Use -Dev -HubStandalone after the full -Dev build' }
+$features = if ($HubStandalone) { @('--features', 'hub-standalone') } elseif ($Dev) { @('--features', 'dev') } else { @() }
+$standalone = if ($HubStandalone) { 'true' } else { 'false' }
+$output = if ($HubStandalone) { 'build/hub' } elseif ($Dev) { 'build/dev' } else { 'build' }
 $define = if ($Dev) { 'true' } else { 'false' }
 [string[]]$inject = if ($Dev) { '--inject:./dev-inbox.ts' }
 if (!$Dev) { & (Join-Path $PSScriptRoot 'prepare-rtwkit.ps1') }
@@ -35,7 +37,7 @@ try {
         Pop-Location
     }
     & $Esbuild @esbuildOptions panel.ts --bundle --format=esm `
-        "--define:RINTAWA_DEV=$define" "--alias:@rintawa/bridge=../references/$kitName/web/bridge/src/index.ts" `
+        "--define:RINTAWA_DEV=$define" "--define:RINKO_HUB_STANDALONE=$standalone" "--alias:@rintawa/bridge=../references/$kitName/web/bridge/src/index.ts" `
         "--alias:@rintawa/domain=../references/$kitName/web/domain/src/index.ts" "--outfile=$output/main.js" @inject
     if ($LASTEXITCODE) { throw 'Panel build failed' }
     & "$kit\target\debug\rtwkit-componentize.exe" `
@@ -43,7 +45,7 @@ try {
     if ($LASTEXITCODE) { throw 'WASM component encoding failed' }
     python pack.py $output
     if ($LASTEXITCODE) { throw 'RTW packaging failed' }
-    if ($Dev) {
+    if ($Dev -and !$HubStandalone) {
         python prepare-dev-policy.py
         if ($LASTEXITCODE) { throw 'Dev policy preparation failed' }
         if ($BlockCatalog) {

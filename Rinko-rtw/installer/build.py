@@ -168,13 +168,17 @@ def linux_app():
     return destination
 
 
-def desktop_files():
+def desktop_files(*, reuse=False):
     from base64 import b64encode
     build.mkdir(parents=True,exist_ok=True)
     result = {}
     expected = re.search(r'DefaultVersion="([^"]+)"', (here/"Online.cs").read_text(encoding="utf8"))[1]
-    windows = Path(os.environ["RINKO_WINDOWS_INSTALLER"]) if "RINKO_WINDOWS_INSTALLER" in os.environ else online_app()
-    for name, path, magic in [("windows", windows, b"MZ"), ("linux", linux_app(), b"PK")]:
+    if reuse:
+        windows, linux = build / "Rinko-Setup-Web.exe", build / "Rinko-Setup-Linux.jar"
+    else:
+        windows = Path(os.environ["RINKO_WINDOWS_INSTALLER"]) if "RINKO_WINDOWS_INSTALLER" in os.environ else online_app()
+        linux = linux_app()
+    for name, path, magic in [("windows", windows, b"MZ"), ("linux", linux, b"PK")]:
         data = path.read_bytes()
         if not data.startswith(magic):
             raise ValueError("Invalid desktop installer " + name)

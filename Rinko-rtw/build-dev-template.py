@@ -134,6 +134,10 @@ with ZipFile(package) as archive:
 with ZipFile(stock) as source:
     template = json.loads(source.read("template.json"))
     template["name"] = "Rinko — Minecraft"
+    template["description"] = (
+        "Connect a chat character to a bot in Minecraft Java 1.21.1. "
+        "Includes Rinko, story tools and the Fabric mod installer."
+    )
     events = [c for c in template["components"] if c["slot"] == "events" and c["enabled"]]
     if len(events) != 1 or events[0]["packageId"] != "rintawa.rtwkit.events":
         raise ValueError("Expected TextRoleplay.rtw built with --events")
