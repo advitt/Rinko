@@ -165,6 +165,14 @@ final class RintawaTools {
                 "position", Map.of("x", bot.getX(), "y", bot.getY(), "z", bot.getZ()),
                 "health", bot.getHealth(), "hunger", bot.getHungerManager().getFoodLevel(),
                 "inventory", items, "task", BotJob.status(bot), "perception", Awareness.snapshot(bot)));
+        if (linkedPlayer!=null) {
+            // Each mailbox owns a separate operation registry. Other mods' tasks
+            // can make this bot busy, but can never be cancelled by this mailbox.
+            report.put("canReplaceTask",true);
+            report.put("busy",BotJob.busy(bot) || planning(bot));
+            operations.values().stream().filter(op -> op.bot==bot && op.running() && op.ownsTask())
+                    .findFirst().ifPresent(op -> report.put("activeTask",op.view()));
+        }
         if (linkedPlayer!=null && bot.isOnGround()) {
             var player=bot.getServer().getPlayerManager().getPlayer(linkedPlayer);
             if (player!=null && available(bot,player))
@@ -177,6 +185,14 @@ final class RintawaTools {
         return operations.values().stream().anyMatch(op -> op.bot==bot && op.plan!=null && op.running());
     }
 
+    // Call only after validating a new, non-duplicate effect on the server thread.
+    private void replaceOwnedTask(BotPlayerEntity bot) {
+        for (var current:operations.values()) {
+            if (current.bot==bot && current.running() && current.ownsTask()) cancelOperation(current);
+        }
+        if (BotJob.busy(bot) || planning(bot)) throw new IllegalArgumentException("bot-busy");
+    }
+
     private Object perform(JsonObject args) {
         UUID id=uuid(args,"operationId");
         var previous=previousOperation(id,"perform_steps",args);
@@ -184,12 +200,7 @@ final class RintawaTools {
         var bot=bot(args);
         var player=recipient(bot,args);
         var plan=new BotPlan(bot,player,string(args,"steps"));
-        if (planning(bot)) throw new IllegalArgumentException("bot-busy");
-        for (var current:operations.values()) {
-            if (current.bot==bot && current.followTarget==player && current.running() && current.ownsTask())
-                cancelOperation(current);
-        }
-        if (BotJob.busy(bot)) throw new IllegalArgumentException("bot-busy");
+        replaceOwnedTask(bot);
         reserveOperation();
         var operation=new Operation(id,"perform_steps",args.deepCopy(),bot,null);
         operation.plan=plan;
@@ -211,6 +222,9 @@ final class RintawaTools {
         if (item.isBlank() || item.length() > 128 || !item.matches("[a-zA-Z0-9_.:/-]+")) {
             throw new IllegalArgumentException("invalid-item");
         }
+        if (!adris.altoclef.TaskCatalogue.taskExists(item)
+                && !adris.altoclef.TaskCatalogue.taskExists(BotInventory.item(item)))
+            throw new IllegalArgumentException("unknown-item");
         return start("collect_item", args, bot(args), BotJob.collect(item, number(args, "count")));
     }
 
@@ -271,9 +285,9 @@ final class RintawaTools {
         var id = uuid(args, "operationId");
         var previous = previousOperation(id, "drop_item", args);
         if (previous != null) return previous.view();
-        if (planning(bot)) throw new IllegalArgumentException("bot-busy");
         var item = BotInventory.item(string(args, "item"));
         int count = number(args, "count");
+        replaceOwnedTask(bot);
         reserveOperation();
         var operation = new Operation(id, "drop_item", args.deepCopy(), bot, null);
         operation.dropped = count == 0 ? BotInventory.dropStack(bot, item) : BotInventory.drop(bot, item, count);
@@ -307,18 +321,7 @@ final class RintawaTools {
         UUID id = uuid(args, "operationId");
         Operation previous = previousOperation(id, tool, args);
         if (previous != null) return previous.view();
-        if (followTarget != null) {
-            // Only replace an operation still owned by this bridge for this exact pair.
-            for (var current : operations.values()) {
-                if (current.bot == bot && current.followTarget == followTarget && current.running() && current.ownsTask()) {
-                    cancelOperation(current);
-                    break;
-                }
-            }
-        }
-        if (BotJob.busy(bot) || planning(bot)) {
-            throw new IllegalArgumentException("bot-busy");
-        }
+        replaceOwnedTask(bot);
         reserveOperation();
         Operation operation = new Operation(id, tool, args.deepCopy(), bot, followTarget);
         operation.job = job;
@@ -435,6 +438,7 @@ final class RintawaTools {
         private BotJob job;
         private BotPlan plan;
         private BotPlan.Progress progress;
+        private Resource resource;
         private Integer dropped;
         private String state = "running";
         private String reason;
@@ -462,18 +466,30 @@ final class RintawaTools {
 
         private void finish(String state, String reason) {
             if (plan!=null) progress=plan.progress();
+            resource=resourceProgress();
             this.state = state;
             this.reason = reason;
+        }
+
+        private Resource resourceProgress() {
+            if (tool.equals("collect_item")) {
+                var item=net.minecraft.util.Identifier.tryParse(string(arguments,"item"));
+                if (item!=null && Registries.ITEM.containsId(item))
+                    return new Resource(item.toString(),number(arguments,"count"),BotInventory.count(bot,Registries.ITEM.get(item)));
+            }
+            return null;
         }
 
         private Object view() {
             Integer transferred = job == null ? null : job.transferred();
             return new OperationView(id, tool, bot.getUuid(), state, reason, transferred, job == null ? dropped : job.dropped(),
-                    followTarget != null ? true : null,plan!=null && running()?plan.progress():progress);
+                    followTarget != null ? true : null,plan!=null && running()?plan.progress():progress,
+                    running()?resourceProgress():resource);
         }
     }
 
+    private record Resource(String item,int target,int current) {}
     private record OperationView(UUID operationId, String tool, UUID botId, String state, String reason,
-                                 Integer transferred, Integer dropped, Boolean continuous, BotPlan.Progress progress) {
+                                 Integer transferred, Integer dropped, Boolean continuous, BotPlan.Progress progress, Resource resource) {
     }
 }

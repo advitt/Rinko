@@ -186,26 +186,36 @@ public class PickupGameTest implements FabricGameTest {
     }
 
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "ravine", tickLimit = 2400)
-    public void slopedRavine(TestContext test) {
+    public void slopedRavine(TestContext test) { ravine(test,false); }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "returnRavine", tickLimit = 2400)
+    public void returnRavine(TestContext test) { ravine(test,true); }
+
+    private void ravine(TestContext test,boolean returning) {
         // A real approach with three steps down, grass in the way and a rising far bank.
         var world=test.getWorld();
-        var start=test.getAbsolute(new Vec3d(5.11,12,5.57));
+        var start=test.getAbsolute(returning?new Vec3d(5.75,12,5.34):new Vec3d(5.11,12,5.57));
         var origin=BlockPos.ofFloored(start).down();
         var chunks=new java.util.HashSet<net.minecraft.util.math.ChunkPos>();
-        for (int x=-36;x<=1;x++) for (int z=-22;z<=1;z++) {
+        for (int x=-36;x<=1;x++) for (int z=-26;z<=1;z++) {
             var chunk=new net.minecraft.util.math.ChunkPos(origin.add(x,0,z));
             if (chunks.add(chunk) && !world.setChunkForced(chunk.x,chunk.z,true)) chunks.remove(chunk);
             for (int y=-7;y<=3;y++) world.setBlockState(origin.add(x,y,z),Blocks.AIR.getDefaultState());
         }
-        for (var offset:new int[][]{{0,0,0},{-1,-1,0},{-1,-2,-1},{-2,-3,-1},{-3,-3,-1},
+        int[][] terrain=returning?new int[][]{{0,0,0},{-1,-3,0},{-2,-6,0},{-1,-4,-1},
+                {-32,-5,-19},{-32,-5,-20},{-33,-5,-20},{-34,-5,-20},
+                {-29,-6,-22},{-30,-5,-22},{-31,-4,-22},{-31,-3,-23},{-32,-3,-23},{-32,-3,-24}}
+                :new int[][]{{0,0,0},{-1,-1,0},{-1,-2,-1},{-2,-3,-1},{-3,-3,-1},
                 {-3,-6,-2},{-31,-6,-19},{-32,-6,-19},{-33,-5,-19},{-33,-3,-20},
-                {-34,-6,-16},{-34,-5,-17},{-35,-3,-17}}) {
+                {-34,-6,-16},{-34,-5,-17},{-35,-3,-17}};
+        for (var offset:terrain) {
             for (int y=-7;y<=offset[1];y++)
                 world.setBlockState(origin.add(offset[0],y,offset[2]),Blocks.GRASS_BLOCK.getDefaultState());
         }
-        world.setBlockState(origin.add(-1,-1,-1),Blocks.SHORT_GRASS.getDefaultState());
+        if (returning) world.setBlockState(origin.add(-34,0,-20),Blocks.OAK_LEAVES.getDefaultState().with(Properties.PERSISTENT,true));
+        else world.setBlockState(origin.add(-1,-1,-1),Blocks.SHORT_GRASS.getDefaultState());
         var name=uniqueName();
-        float yaw=120.617f;
+        float yaw=returning?106.367f:120.617f;
         var bot=BotManager.spawnBot(world.getServer(),world,start,yaw,0,name).bot();
         var task=new java.util.concurrent.atomic.AtomicReference<BotPlan>();
         test.runAtEveryTick(()->{
@@ -215,14 +225,21 @@ public class PickupGameTest implements FabricGameTest {
                 if (task.get()==null) {
                     bot.changeGameMode(net.minecraft.world.GameMode.SURVIVAL);
                     bot.setYaw(yaw);
-                    bot.getInventory().setStack(3,new ItemStack(Items.DIRT,15));
-                    bot.getInventory().setStack(4,new ItemStack(Items.COBBLESTONE,24));
-                    bot.getInventory().selectedSlot=3;
+                    bot.getInventory().setStack(3,new ItemStack(Items.DIRT,returning?45:15));
+                    bot.getInventory().setStack(returning?15:4,new ItemStack(Items.COBBLESTONE,returning?20:24));
+                    bot.getInventory().setStack(1,new ItemStack(Items.PUMPKIN_PIE,57));
+                    bot.getInventory().selectedSlot=returning?1:3;
                     var report=BridgeCrossing.inspect(bot,yaw);
-                    test.assertTrue(Integer.valueOf(47).equals(report.get("blocksRequired"))
-                            && Integer.valueOf(39).equals(report.get("hotbarBlocks"))
-                            && Integer.valueOf(8).equals(report.get("missing")),report.toString());
-                    bot.getInventory().setStack(4,new ItemStack(Items.COBBLESTONE,32));
+                    if (returning) {
+                        test.assertTrue(Integer.valueOf(56).equals(report.get("blocksRequired"))
+                                && Integer.valueOf(45).equals(report.get("hotbarBlocks"))
+                                && Integer.valueOf(65).equals(report.get("availableBlocks")),report.toString());
+                    } else {
+                        test.assertTrue(Integer.valueOf(47).equals(report.get("blocksRequired"))
+                                && Integer.valueOf(39).equals(report.get("hotbarBlocks"))
+                                && Integer.valueOf(8).equals(report.get("missing")),report.toString());
+                        bot.getInventory().setStack(4,new ItemStack(Items.COBBLESTONE,32));
+                    }
                     var fresh=BridgeCrossing.inspect(bot,yaw);
                     test.assertTrue(fresh.get("missing").equals(0),fresh.toString());
                     task.set(new BotPlan(bot,bot,"bridge look 64"));
@@ -232,8 +249,9 @@ public class PickupGameTest implements FabricGameTest {
                     return;
                 }
                 test.assertTrue(bot.isOnGround() && bot.getX()<origin.getX()-31,"did not reach the other side");
-                test.assertTrue(task.get().progress().placed()==47 && bot.getInventory().count(Items.DIRT)==0
-                                && bot.getInventory().count(Items.COBBLESTONE)==0,
+                test.assertTrue(task.get().progress().placed()==(returning?56:47) && bot.getInventory().count(Items.DIRT)==0
+                                && bot.getInventory().count(Items.COBBLESTONE)==(returning?9:0)
+                                && bot.getInventory().count(Items.PUMPKIN_PIE)==57,
                         "material estimate did not match");
                 done=true;
                 test.complete();
@@ -377,6 +395,10 @@ public class PickupGameTest implements FabricGameTest {
                 bot.getTungstenContext().stopAllTasks();
                 var independent=BotJob.follow(leader);
                 test.assertTrue(independent.start(bot,ignored->{}),"independent task");
+                args.addProperty("operationId",UUID.randomUUID().toString());
+                var busy=box.toolRequest(follow,true,leader,5);
+                test.assertTrue(busy.toString().contains("bot-busy") && independent.active(),
+                        "new order affected another controller's task: "+busy);
                 box.toolRequest(close,true,leader,6);
                 box.close();
                 test.assertTrue(independent.active(),"stop cancelled a replacement task");
@@ -412,8 +434,31 @@ public class PickupGameTest implements FabricGameTest {
                 plans.stopRunning();
                 test.assertTrue(!BotJob.busy(bot),"orphan collect job");
                 box.open(route,UUID.randomUUID(),7);
+                var dig=new JsonObject();
+                dig.addProperty("name","collect_item");
+                var mining=new JsonObject();
+                mining.addProperty("item","minecraft:dirt");
+                mining.addProperty("count",10);
+                mining.addProperty("operationId",UUID.randomUUID().toString());
+                mining.addProperty("botId",bot.getUuidAsString());
+                dig.add("arguments",mining);
+                var started=box.toolRequest(dig,true,leader,7);
+                test.assertTrue(started.toString().contains("running"),started.toString());
+                var query=new JsonObject();
+                query.addProperty("name","get_bot_state");
+                var read=new JsonObject();
+                read.addProperty("botId",bot.getUuidAsString());
+                query.add("arguments",read);
+                var state=new Gson().toJsonTree(box.toolRequest(query,true,leader,7))
+                        .getAsJsonObject().getAsJsonObject("result").getAsJsonObject("activeTask");
+                test.assertTrue(state.get("tool").getAsString().equals("collect_item")
+                        && state.getAsJsonObject("resource").get("target").getAsInt()==10 && BotJob.busy(bot),
+                        "inspection must preserve mining");
                 args.addProperty("operationId",UUID.randomUUID().toString());
                 test.assertTrue(box.toolRequest(follow,true,leader,8).toString().contains("running"),"restart after close");
+                var duplicate=box.toolRequest(dig,true,leader,8);
+                test.assertTrue(duplicate.toString().contains("cancelled") && BotJob.status(bot).contains("Following player"),
+                        "follow must replace mining, and stale requests must not displace follow: "+duplicate);
                 box.tick(ChatMailbox.LEASE+7);
                 test.assertTrue(!BotJob.busy(bot),"expired session kept running");
             } finally {

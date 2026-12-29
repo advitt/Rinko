@@ -203,18 +203,24 @@ final class BotPlan {
         if (bot.getMainHandStack().isOf(item)) return;
         for (int slot=0;slot<inventory.main.size();slot++) {
             if (!inventory.getStack(slot).isOf(item)) continue;
-            if (slot<9) bot.getInputController().selectSlot(slot);
-            else {
-                if (bot.currentScreenHandler!=bot.playerScreenHandler || !bot.playerScreenHandler.getCursorStack().isEmpty())
-                    throw new IllegalArgumentException("inventory-busy");
-                var held=inventory.getStack(inventory.selectedSlot);
-                inventory.setStack(inventory.selectedSlot,inventory.getStack(slot));
-                inventory.setStack(slot,held);
-                inventory.markDirty();
-            }
+            equipSlot(bot,slot);
             return;
         }
         throw new IllegalArgumentException("not-enough-items");
+    }
+
+    static void equipSlot(BotPlayerEntity bot,int slot) {
+        if (slot<9) {
+            bot.getInputController().selectSlot(slot);
+            return;
+        }
+        if (bot.currentScreenHandler!=bot.playerScreenHandler || !bot.playerScreenHandler.getCursorStack().isEmpty())
+            throw new IllegalArgumentException("inventory-busy");
+        var inventory=bot.getInventory();
+        var held=inventory.getStack(inventory.selectedSlot);
+        inventory.setStack(inventory.selectedSlot,inventory.getStack(slot));
+        inventory.setStack(slot,held);
+        inventory.markDirty();
     }
 
     private BlockHitResult ray(BlockPos pos) {

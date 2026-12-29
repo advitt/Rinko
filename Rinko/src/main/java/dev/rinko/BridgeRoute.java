@@ -45,7 +45,10 @@ final class BridgeRoute {
         if (!safeFloor(start)) throw new IllegalArgumentException("no-footing");
         if (!heading.equals("look")) return survey(line(start,Direction.byName(heading).asRotation(),range));
         IllegalArgumentException first=null;
-        for (int angle:new int[]{0,-5,5,-10,10}) {
+        // The automatic full survey can look for a nearby bank when the
+        // original bearing ends in the valley. Keep shorter routes narrow.
+        for (int angle:new int[]{0,-5,5,-10,10,-15,15,-20,20,-25,25}) {
+            if (range<64 && Math.abs(angle)>10) break;
             try {
                 return survey(line(start,yaw+angle,range));
             } catch (IllegalArgumentException error) {
@@ -164,7 +167,8 @@ final class BridgeRoute {
     boolean safeFloor(BlockPos p) {
         if (!available(p)) return false;
         var state=world.getBlockState(p);
-        return !RouteHazards.hazard(state) && state.getFluidState().isEmpty()
+        return !state.isIn(net.minecraft.registry.tag.BlockTags.LEAVES)
+                && !RouteHazards.hazard(state) && state.getFluidState().isEmpty()
                 && !state.isOf(Blocks.CAMPFIRE) && !state.isOf(Blocks.SOUL_CAMPFIRE)
                 && state.isSideSolidFullSquare(world,p,Direction.UP);
     }

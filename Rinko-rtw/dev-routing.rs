@@ -6,6 +6,9 @@ pub(super) enum Route {
     Observe,
     Local(Decision),
     Bridge,
+    Stock,
+    Gather,
+    Stop,
     Retry,
     Plan,
 }
@@ -42,9 +45,17 @@ fn direct(text: &str) -> Option<Decision> {
         .unwrap_or(text);
     let text = text.strip_suffix(", пожалуйста").unwrap_or(text);
     let mode = match text {
-        "иди за мной" | "за мной" | "следуй за мной" | "иди следом" | "follow me" => {
-            "follow"
-        }
+        "иди за мной"
+        | "за мной"
+        | "следуй за мной"
+        | "иди следом"
+        | "follow me"
+        | "иди сюда"
+        | "подойди ко мне"
+        | "ко мне"
+        | "пошли"
+        | "давай пошли"
+        | "come here" => "follow",
         "иди рядом" | "иди рядом со мной" | "walk beside me" => "side",
         "пошли вместе" | "идем вместе" | "пойдем вместе" | "walk with me" => {
             "companion"
@@ -105,7 +116,9 @@ fn direct(text: &str) -> Option<Decision> {
         ["дай" | "отдай" | "give", "мне" | "me", n, name] => ("give_item", n, name),
         ["принеси" | "bring", "мне" | "me", n, name] => ("bring_item", n, name),
         ["принеси" | "bring", n, name] => ("bring_item", n, name),
-        ["добудь" | "collect", n, name] => ("collect_item", n, name),
+        ["добудь" | "collect" | "накопай" | "собери", n, name] => {
+            ("collect_item", n, name)
+        }
         _ => return None,
     };
     let count = n.parse::<u8>().ok().filter(|n| (1..=64).contains(n))?;
@@ -145,6 +158,40 @@ pub(super) fn route(text: &str) -> Route {
     let plain = normalized.trim_end_matches(['?', '!', '.']).trim();
     if matches!(
         plain,
+        "хватает"
+            | "хватит"
+            | "а хватает"
+            | "а хватит"
+            | "хватит на мост"
+            | "хватает на мост"
+            | "уже хватает"
+            | "хватит ли"
+            | "хватит блоков"
+            | "хватает блоков"
+            | "сколько не хватает"
+            | "теперь хватает"
+            | "а сейчас хватает"
+            | "enough"
+    ) {
+        return Route::Stock;
+    }
+    if matches!(
+        plain,
+        "что делаешь"
+            | "ты копаешь"
+            | "копаешь"
+            | "занята"
+            | "чем занята"
+            | "что копаешь"
+            | "сколько накопала"
+            | "что ты сейчас делаешь"
+            | "уже накопала"
+            | "ты строишь"
+    ) {
+        return Route::Observe;
+    }
+    if matches!(
+        plain,
         "а сейчас получится"
             | "а теперь получится"
             | "сейчас получится"
@@ -157,6 +204,41 @@ pub(super) fn route(text: &str) -> Route {
     }
     let imperative = normalized.trim_end_matches(['!', '.']).trim();
     let imperative = imperative.strip_prefix("ну ").unwrap_or(imperative);
+    if matches!(
+        imperative,
+        "стоп"
+            | "остановись"
+            | "прекрати"
+            | "прекрати копать"
+            | "отмени поручение"
+            | "stop"
+    ) {
+        return Route::Stop;
+    }
+    let imperative = imperative.strip_prefix("давай ").unwrap_or(imperative);
+    let movement = imperative
+        .strip_suffix(" пробовать будем")
+        .unwrap_or(imperative);
+    if matches!(
+        movement,
+        "иди сюда" | "иди тогда сюда" | "подойди сюда" | "иди ко мне" | "пошли"
+    ) {
+        return Route::Local(command("follow_player", json!({"mode":"follow"})));
+    }
+    if matches!(
+        imperative,
+        "накопаем тогда"
+            | "тогда накопаем"
+            | "накопаем"
+            | "накопай"
+            | "добудь недостающее"
+            | "накопай недостающее"
+            | "накопай сколько нужно"
+            | "докопай"
+            | "накопай недостающие блоки"
+    ) {
+        return Route::Gather;
+    }
     let imperative = imperative.strip_prefix("попробуй ").unwrap_or(imperative);
     let imperative = imperative
         .strip_suffix(" через обрыв")
@@ -167,6 +249,7 @@ pub(super) fn route(text: &str) -> Route {
             | "построить мост"
             | "мост построить"
             | "мост построй"
+            | "мост строй"
             | "строй мост"
             | "сделай мост"
             | "построй мостик"
@@ -193,9 +276,22 @@ pub(super) fn route(text: &str) -> Route {
     ) {
         return Route::Chat;
     }
+    // Descriptive questions must not reach the tool planner. Only explicit
+    // polite requests and the contextual bridge retry can ask for an effect.
+    let question = normalized.trim_end_matches(['!', '.', ' ']).ends_with('?');
+    let polite_order = [
+        "можешь ",
+        "сможешь ",
+        "ты можешь ",
+        "ты сможешь ",
+        "can you ",
+        "could you ",
+    ]
+    .iter()
+    .any(|prefix| normalized.starts_with(prefix))
+        && !has("что зачем где сколько когда почему как ли what when why where how");
     let read_only = normalized.starts_with(['«', '"', '“', '\'', '/'])
-        || (normalized.ends_with('?')
-            && starts("построил взял выбрал сделал добыл принесл поставил переключил нашел нашла"))
+        || (question && !polite_order)
         || [
             "не ",
             "как ",
@@ -291,6 +387,12 @@ mod tests {
             "не бери землю",
             "как построить мост?",
             "ты построила мост?",
+            "ты ещё копаешь?",
+            "продолжаешь добывать землю?",
+            "мост строится?",
+            "иди сюда?",
+            "сколько ещё копать?",
+            "are you still building?",
             "не выбирай слот 3",
             "что значит выбери слот 2",
             "что видишь?",

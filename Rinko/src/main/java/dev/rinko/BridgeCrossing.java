@@ -53,11 +53,13 @@ final class BridgeCrossing {
             var plan=new BridgeRoute(bot,64).find("look",yaw);
             var floor=plan.getLast().floor();
             int distance=(int)Math.ceil(Math.sqrt(floor.withY(bot.getBlockY()).getSquaredDistance(bot.getBlockPos())));
-            int required=cost(plan), stock=available(bot);
+            int required=cost(plan), stock=available(bot,bot.getInventory().main.size());
             return Map.of("step","bridge look 64","distance",distance,"heightChange",floor.getY()+1-bot.getBlockY(),
-                    "blocksRequired",required,"hotbarBlocks",stock,"missing",Math.max(0,(bot.isCreative()?1:required)-stock));
+                    "blocksRequired",required,"hotbarBlocks",available(bot,9),"availableBlocks",stock,
+                    "missing",Math.max(0,(bot.isCreative()?1:required)-stock));
         } catch (IllegalArgumentException error) {
-            return Map.of("unavailable",error.getMessage());
+            return Map.of("unavailable",error.getMessage(),"hotbarBlocks",available(bot,9),
+                    "availableBlocks",available(bot,bot.getInventory().main.size()));
         } finally {
             TungstenRuntime.pop(context);
         }
@@ -68,12 +70,12 @@ final class BridgeCrossing {
     }
 
     static Supply materials(BotPlayerEntity bot,int required) {
-        return new Supply(bot.isCreative()?1:required,available(bot));
+        return new Supply(bot.isCreative()?1:required,available(bot,bot.getInventory().main.size()));
     }
 
-    private static int available(BotPlayerEntity bot) {
+    private static int available(BotPlayerEntity bot,int slots) {
         int available=0;
-        for (int i=0;i<9;i++) {
+        for (int i=0;i<slots;i++) {
             var stack=bot.getInventory().getStack(i);
             if (usable(bot,stack)) available+=stack.getCount();
         }
@@ -89,13 +91,13 @@ final class BridgeCrossing {
     private void equip() {
         if (usable(bot,bot.getMainHandStack())) return;
         int best=-1;
-        for (int slot=0;slot<9;slot++) {
+        for (int slot=0;slot<bot.getInventory().main.size();slot++) {
             var stack=bot.getInventory().getStack(slot);
             if (usable(bot,stack) && (best<0 || BlockPlaceHelper.scaffoldRank(stack)
                     < BlockPlaceHelper.scaffoldRank(bot.getInventory().getStack(best)))) best=slot;
         }
         if (best<0) throw new IllegalArgumentException("not-enough-items");
-        bot.getInputController().selectSlot(best);
+        BotPlan.equipSlot(bot,best);
     }
 
     int placed() { return placed; }

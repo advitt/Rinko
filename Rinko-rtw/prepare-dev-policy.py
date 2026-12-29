@@ -56,10 +56,10 @@ edits = [
     ("        if self.config.preset.is_none() {\n            return 0;",
      "        if self.minecraft.is_some() || self.config.preset.is_none() {\n            return 0;"),
     ("                let joined;\n                let text = if let Some(prefix) = self.response_prefix.take() {",
-     """                let stock_reply = if !stop && result.status == x::Status::Completed {
-                    self.minecraft_stock_reply(text)
+     """                let checked_reply = if !stop && result.status == x::Status::Completed {
+                    self.minecraft_checked_reply(text)
                 } else { None };
-                let text = stock_reply.as_deref().unwrap_or(text);
+                let text = checked_reply.as_deref().unwrap_or(text);
                 let joined;
                 let text = if let Some(prefix) = self.response_prefix.take() {"""),
     ("    fn advance(&mut self, results: &[x::CallResult], stop: bool) -> Result<x::Next, &'static str> {",

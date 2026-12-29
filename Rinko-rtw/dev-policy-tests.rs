@@ -254,10 +254,14 @@ fn simulate_minecraft(mut rows: Vec<Value>, discovered: Value, plan: Option<Valu
                 (INFERENCE,json!({"text":content}))
             }
             "revalidate" => {validated=true; (SOURCE,json!({"valid":true}))}
-            "apply" => {
+            "apply" | "cancel" => {
                 assert!(std::mem::take(&mut validated));
                 effects.push(input.clone());
                 (game,effect.clone())
+            }
+            "status" => {
+                assert_eq!(input["operationId"],effects.last().unwrap()["operationId"]);
+                (game,effect.get("nextStatus").unwrap_or(&effect).clone())
             }
             "publish-expression" => {
                 assert!(validated);
@@ -409,4 +413,101 @@ fn minecraft_bridge_retry_does_not_replay_other_commands_or_cross_turn_boundarie
         let (prompts,effects,_)=minecraft_turn(retry_history(),ravine_game(survey),None,Value::Null);
         assert!(effects.is_empty() && prompts[0].to_string().contains("not-started"));
     }
+}
+
+#[test]
+fn minecraft_gather_after_bridge_uses_the_missing_amount_and_reports_a_live_job() {
+    let mut game=ravine_game(json!({"blocksRequired":47,"hotbarBlocks":39,"availableBlocks":39,"missing":8}));
+    game["tools"]=json!([{"name":"collect_item"},{"name":"follow_player"},{"name":"perform_steps"}]);
+    game["state"]["inventory"]=json!({"minecraft:dirt":15,"minecraft:cobblestone":24});
+    game["state"]["perception"]=json!({"self":{"mainHand":"minecraft:pumpkin_pie"}});
+    let mut rows=retry_history();
+    rows.push(json!({"role":"user","text":"давай накопаем тогда"}));
+    let active=json!({"state":"running","tool":"collect_item","resource":{"item":"minecraft:dirt","current":16,"target":23},
+        "operationId":Uuid::from_u128(91)});
+    let (prompts,effects,reads,text)=simulate_minecraft(rows.clone(),game.clone(),None,json!({"result":active}),
+        "Копать пока не начала — действие не запустилось.");
+    assert_eq!((prompts.len(),effects.len(),reads),(1,1,1));
+    assert_eq!(effects[0]["name"],"collect_item");
+    assert_eq!(effects[0]["arguments"],json!({"item":"minecraft:dirt","count":23}));
+    let prompt=prompts[0].to_string();
+    assert!(prompt.contains("running") && prompt.contains("resource") && !prompt.contains("pumpkin_pie"));
+    assert!(text.contains("добываю") && !text.contains("не начала"));
+    game["state"]["activeTask"]=active.clone();
+    rows.push(json!({"role":"user","text":"хватает?"}));
+    for response in ["Хватает, у меня 15!", "Не хватает 8. Пока у меня 39 из 47, ещё чуть-чуть!"] {
+        let (prompts,effects,reads,text)=simulate_minecraft(rows.clone(),game.clone(),None,Value::Null,response);
+        assert_eq!((prompts.len(),effects.len(),reads),(1,0,1));
+        assert!(text.contains("39") && text.contains("47") && text.contains('8') && !text.contains("15"));
+        if response.starts_with("Не хватает") { assert_eq!(text,response); }
+    }
+    game["state"]["bridgeAhead"]=json!({"blocksRequired":56,"hotbarBlocks":45,"availableBlocks":65,"missing":0});
+    let (_,effects,_,text)=simulate_minecraft(rows.clone(),game.clone(),None,Value::Null,"В руке пирог, не хватает.");
+    assert!(effects.is_empty() && text.contains("65") && text.contains("56") && !text.contains("пирог"));
+    rows.push(json!({"role":"user","text":"давай мост строй"}));
+    let (prompts,effects,_)=minecraft_turn(rows,game,None,json!({"result":{"state":"running",
+        "progress":{"step":"bridge","held":"minecraft:dirt"}}}));
+    assert_eq!((prompts.len(),effects.len()),(1,1));
+    assert_eq!(effects[0]["arguments"],json!({"steps":"bridge look 64"}));
+    assert!(!prompts[0].to_string().contains("pumpkin_pie"));
+}
+
+#[test]
+fn minecraft_questions_do_not_replace_jobs_and_new_commands_have_one_effect() {
+    let id=Uuid::from_u128(91);
+    let mut game=json!({"bindingId":"private-link","tools":[{"name":"follow_player"},{"name":"collect_item"},{"name":"stop_following"}],
+        "state":{"canReplaceTask":true,"activeTask":{"operationId":id,"state":"running","tool":"collect_item",
+            "resource":{"item":"minecraft:dirt","current":16,"target":23}}}});
+    let request=|text:&str|vec![json!({"role":"user","text":text})];
+    for msg in ["ты копаешь?", "почему не идёшь?", "сколько осталось добыть?", "и что ты строишь?", "что делаешь?"] {
+        let (prompts,effects,reads)=minecraft_turn(request(msg),game.clone(),None,Value::Null);
+        assert_eq!((prompts.len(),effects.len(),reads),(1,0,1),"{msg}");
+        let prompt=prompts[0].to_string();
+        assert!(prompt.contains("activeTask") && prompt.contains("minecraft:dirt") && !prompt.contains(&id.to_string()));
+    }
+    for msg in ["иди сюда","ну иди тогда сюда пробовать будем","пошли"] {
+        let (_,effects,_,text)=simulate_minecraft(request(msg),game.clone(),None,
+            json!({"result":{"state":"running","continuous":true}}),"Идти не получилось, бот занят.");
+        assert_eq!(effects.len(),1);
+        assert_eq!(effects[0]["name"],"follow_player");
+        assert_eq!(effects[0]["arguments"],json!({"mode":"follow"}));
+        assert!(text.contains("Иду"));
+    }
+    let (_,effects,_)=minecraft_turn(request("стоп"),game.clone(),None,json!({"result":{"state":"cancelled"}}));
+    assert_eq!(effects.len(),1);
+    assert_eq!(effects[0]["operationId"],json!(id));
+    assert!(effects[0].get("name").is_none());
+    game["state"]["activeTask"]=Value::Null;
+    let (_,effects,_)=minecraft_turn(request("стоп"),game.clone(),None,Value::Null);
+    assert!(effects.is_empty());
+    game["state"]["task"]=json!("task=<Following player Alex>");
+    let (_,effects,_)=minecraft_turn(request("добудь 8 земли"),game,None,json!({"result":{"state":"running"}}));
+    assert_eq!(effects.len(),1);
+    assert_eq!(effects[0]["name"],"collect_item");
+}
+
+#[test]
+fn minecraft_unclear_gather_or_missing_survey_never_crafts_or_interrupts() {
+    let mut game=ravine_game(json!({"blocksRequired":40,"hotbarBlocks":39,"missing":1}));
+    game["tools"]=json!([{"name":"collect_item"}]);
+    game["state"]["inventory"]=json!({"minecraft:dirt":15});
+    let gather=json!({"role":"user","text":"давай накопаем тогда"});
+    let (prompts,effects,_)=minecraft_turn(vec![gather.clone()],game.clone(),None,Value::Null);
+    assert!(effects.is_empty() && prompts[0].to_string().contains("which resource"));
+    for survey in [json!({"unavailable":"no-landing"}),json!({"missing":1}),
+        json!({"blocksRequired":30,"availableBlocks":39,"missing":0})] {
+        game["state"]["bridgeAhead"]=survey;
+        let (_,effects,_)=minecraft_turn(vec![json!({"role":"user","text":"строй мост"}),gather.clone()],game.clone(),None,Value::Null);
+        assert!(effects.is_empty());
+    }
+}
+
+#[test]
+fn minecraft_status_failure_does_not_erase_a_confirmed_start() {
+    let game=json!({"bindingId":"bound","tools":[{"name":"collect_item"}]});
+    let (prompts,effects,_,text)=simulate_minecraft(vec![json!({"role":"user","text":"добудь 8 земли"})],game,None,
+        json!({"result":{"state":"running"},"nextStatus":{"error":"tool-unavailable"}}),"Даже не начала.");
+    assert_eq!((prompts.len(),effects.len()),(1,1));
+    assert!(prompts[0].to_string().contains("running") && prompts[0].to_string().contains("tool-unavailable"));
+    assert!(text.contains("проверить") && !text.contains("не начала"));
 }
