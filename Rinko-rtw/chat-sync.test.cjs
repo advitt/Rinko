@@ -148,6 +148,7 @@ async function test() {
     assert.equal((await createChatSync(client,()=>{})).reactionsEnabled,true);
 
     await checkDelivery(client,()=>timer());
+    await checkHistory(client,()=>timer());
 
     // A saved execution with no recoverable handle must be skippable before
     // reconnecting. Never re-run it or acknowledge a different queue entry.
@@ -223,7 +224,7 @@ async function checkDelivery(base,tick) {
   let state={},allocated,entries=[],executions=0,failAck=false,failPart=false,stale=false,pages=0;
   const queue=[],sent=[],acks=[],errors=[];
   let saving,resume;
-  let hold,releaseFirst,refuse;
+  let hold,releaseFirst,refuse,exhausted;
   const client={...base,
     getState:async()=>state,
     setState:async next=>{
@@ -272,6 +273,11 @@ async function checkDelivery(base,tick) {
           executions++;
           return ok({status:'pending',operation:a.operation,deadlineMillis:1000});
         case 'status':
+          if (a.operation!==operation && exhausted) {
+            exhausted=false;
+            return ok({status:'failed',progress:[],next:null,result:null,
+              error:{code:'output-token-limit',outcome:'unknown'}});
+          }
           if (a.operation!==operation && hold) {
             hold=false;
             await new Promise(resolve=>{releaseFirst=resolve});
@@ -335,6 +341,16 @@ async function checkDelivery(base,tick) {
   await tick();
   assert.equal(queue.length,0);
   assert.equal(executions,5);
+  exhausted=true;
+  queue.push({id:id(),text:'лимит ответа'});
+  await tick();
+  await new Promise(resolve=>setImmediate(resolve));
+  await tick();
+  assert.equal(sync.blocked,false);
+  assert.equal(queue.length,0);
+  assert.equal(executions,6);
+  assert.ok(['en','ru'].some(lang=>errors.includes(require('./locales/'+lang+'.json').outputTokenLimit)),
+    JSON.stringify(errors));
   const text='я'.repeat(19999)+'🙂 конец';
   entries=[{entryId:id(),messageId:id(),attribution:{actorId:link.actorId,name:'Rin'},
     message:{role:'assistant',revision:'1',text}}];
@@ -357,6 +373,74 @@ async function checkDelivery(base,tick) {
   await tick();
   assert.equal(pages,before);
   assert.equal(disconnected,1);
+  await sync.stop();
+}
+async function checkHistory(base,tick) {
+  const id=()=>crypto.randomUUID();
+  const link={conversation:id(),player:'Alex',port:8765,serverId:id(),actorId:id(),botId:id()};
+  const reply=value=>[new TextEncoder().encode(JSON.stringify(value))];
+  const ok=value=>reply({ok:true,value});
+  const entry=(role,text,name)=>({entryId:id(),messageId:id(),message:{role,text},attribution:name?{name}:null});
+  const user=entry('user','построй мост');
+  const answer=entry('assistant','я'.repeat(25400)+'🙂','Rin');
+  const older=entry('assistant','раньше','Rin');
+  const live=entry('assistant','новый ответ','Rin');
+  const latest={conversation:{title:'Test'},head:answer.entryId,older:user.entryId,
+    items:[user,entry('system','internal'),entry('assistant','  '),answer]};
+  let state={},historyBefore,next=[];
+  const packets=[],errors=[],cursors=[],calls=[];
+  const client={...base,getState:async()=>state,setState:async value=>{state=value},
+    async query(_,data) {
+      const a=JSON.parse(new TextDecoder().decode(data));
+      if(a.chat) {
+        assert.ok(data.length<48*1024);
+        packets.push(a.chat);
+        if(a.chat.archive?.last) historyBefore=undefined;
+        return reply({delivered:true});
+      }
+      if(a.inbox) return reply({messages:[],supportsHistory:true,historyBefore});
+      if(a.clear_inbox) return reply({cleared:true});
+      calls.push(a.method);
+      if(a.method==='recent') {
+        if(!a.before) return ok(latest);
+        assert.equal(a.before,user.entryId);
+        return ok({conversation:latest.conversation,items:[older],head:older.entryId,older:null});
+      }
+      if(a.method==='page') {
+        cursors.push(a.after);
+        return ok({items:next.splice(0)});
+      }
+      throw Error(a.method);
+    }
+  };
+  const sync=await createChatSync(client,s=>{if(s) errors.push(s)});
+  await sync.start(link);
+  assert.equal(state.cursor,answer.entryId);
+  assert.deepEqual(packets.map(m=>m.role),['start','history','history']);
+  const parts=packets.slice(1);
+  assert.ok(parts.every(p=>!p.cue && !p.speech && p.archive.older===user.entryId));
+  assert.deepEqual(parts.map(p=>[p.archive.index,p.archive.last]),[[0,false],[1,true]]);
+  const rows=parts.flatMap(p=>p.archive.rows);
+  assert.deepEqual(rows[0],{id:user.messageId,mine:true,name:'Alex',text:user.message.text});
+  assert.equal(rows.slice(1).map(r=>r.text).join(''),answer.message.text);
+  assert.ok(rows.slice(1).every(r=>r.name==='Rin' && !r.mine));
+  historyBefore=user.entryId;
+  next.push(live);
+  await tick();
+  assert.equal(packets[3].archive.before,user.entryId);
+  assert.equal(packets[3].archive.rows[0].text,older.message.text);
+  assert.equal(packets[4].messageId,live.messageId);
+  await tick();
+  assert.deepEqual(cursors,[answer.entryId,live.entryId]);
+  assert.deepEqual(calls,['recent','recent','page','page']);
+  assert.deepEqual(errors,[]);
+  await sync.stop();
+  latest.items.push(live);
+  latest.head=live.entryId;
+  await sync.start(link);
+  await tick();
+  assert.equal(cursors.at(-1),live.entryId);
+  assert.equal(packets.filter(p=>p.role==='assistant').length,1);
   await sync.stop();
 }
 test().then(()=>console.log('Rintawa sync OK'));

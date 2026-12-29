@@ -1,5 +1,6 @@
 package dev.rinko;
 
+import java.util.List;
 import java.util.UUID;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -93,6 +94,66 @@ public class ChatMailboxTest {
         var neutral=gson.fromJson(json,RintawaBridge.Chat.class);
         assertTrue(neutral.valid() && neutral.startsSpeech());
         assertEquals(1,neutral.speechLength());
+    }
+
+    @Test public void archivedPagesAreAtomicSilentAndSeparateFromTheLiveMailbox() {
+        var log=new Conversation();
+        long now=System.nanoTime();
+        box.open(route,session,now);
+        log.resume(world,id,now,0);
+        var accepted=box.offer("accepted",now);
+        var waiting=box.offer("waiting",now);
+        log.add(accepted.id(),null,true,"Alex",accepted.text(),null);
+        log.add(waiting.id(),null,true,"Alex",waiting.text(),null);
+        var cursor=UUID.randomUUID();
+        var user=new Conversation.Archived(UUID.randomUUID(),true,"Alex","accepted");
+        var reply=new Conversation.Archived(UUID.randomUUID(),false,"Rin","reply");
+        var first=new Conversation.Archive(null,cursor,0,false,List.of(user),accepted.id());
+        var last=new Conversation.Archive(null,cursor,1,true,List.of(reply),accepted.id());
+        assertFalse(log.restore(last,box.messages()));
+        assertTrue(log.restore(first,box.messages()));
+        assertEquals(accepted.id(),log.history().getFirst().id());
+        assertTrue(log.restore(last,box.messages()));
+        assertEquals(List.of(user.id(),reply.id(),waiting.id()),log.history().stream().map(Conversation.Line::id).toList());
+        assertEquals(0,log.history().get(1).received());
+        assertNull(log.history().get(1).bot());
+        assertEquals(2,box.size());
+        assertNull(log.historyRequest());
+        var old=new Conversation.Archived(UUID.randomUUID(),false,"Rin","old");
+        var page=new Conversation.Archive(cursor,null,0,true,List.of(old,user),null);
+        assertFalse(log.restore(page,box.messages()));
+        log.loadEarlier();
+        assertEquals(cursor,log.historyRequest());
+        assertTrue(log.restore(page,box.messages()));
+        assertEquals(List.of("old","accepted","reply","waiting"),log.history().stream().map(Conversation.Line::text).toList());
+        assertFalse(log.restore(page,box.messages()));
+        log.loadEarlier();
+        assertNull(log.historyRequest());
+        log.resume(world,id,now,0);
+        assertTrue(log.restore(first,box.messages()));
+        log.resume(UUID.randomUUID(),id,now,0);
+        assertFalse(log.restore(last,List.of()));
+        assertTrue(log.history().isEmpty());
+    }
+
+    @Test public void historyPacketsCannotStartSpeechOrImpersonateLiveChat() {
+        var gson=new com.google.gson.Gson();
+        var json=new com.google.gson.JsonObject();
+        json.addProperty("sessionId",session.toString());
+        json.addProperty("conversationId",id.toString());
+        json.addProperty("player","Alex");
+        json.addProperty("role","history");
+        var line=new Conversation.Archived(UUID.randomUUID(),false,"Rin","text");
+        json.add("archive",gson.toJsonTree(new Conversation.Archive(null,null,0,true,List.of(line),null)));
+        var chat=gson.fromJson(json,RintawaBridge.Chat.class);
+        assertTrue(chat.valid());
+        assertFalse(chat.startsSpeech());
+        json.add("speech",gson.toJsonTree(new RintawaBridge.Speech(bot,0,1,4)));
+        assertFalse(gson.fromJson(json,RintawaBridge.Chat.class).valid());
+        json.remove("speech");
+        json.addProperty("role","assistant");
+        assertFalse(gson.fromJson(json,RintawaBridge.Chat.class).valid());
+        assertFalse(new Conversation.Archived(id,false,"Rin","a".repeat(32769)).valid());
     }
 
     @Test public void historySurvivesSameWorldAndExpiresIndependently() {

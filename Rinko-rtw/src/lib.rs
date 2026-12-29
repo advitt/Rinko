@@ -151,8 +151,13 @@ struct Prompt {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Inbox {
     messages: Vec<Prompt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    supports_history: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_before: Option<String>,
     #[cfg(feature = "dev")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gesture: Option<Gesture>,
@@ -647,6 +652,19 @@ fn reply(query: u64, result: Result<serde_json::Value, &'static str>) {
         Err(error) => serde_json::json!({ "error": error }),
     };
     let _ = transport::reply_query(query, Some(value.to_string().as_bytes()));
+}
+
+#[cfg(test)]
+#[test]
+fn inbox_preserves_history_capability_and_cursor_across_the_bridge() {
+    for payload in [
+        serde_json::json!({"messages":[]}),
+        serde_json::json!({"messages":[],"supportsHistory":true}),
+        serde_json::json!({"messages":[],"supportsHistory":true,"historyBefore":"cursor"}),
+    ] {
+        let inbox: Inbox = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(serde_json::to_value(inbox).unwrap(), payload);
+    }
 }
 
 #[cfg(all(test, feature = "dev"))]

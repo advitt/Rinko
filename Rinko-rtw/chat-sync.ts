@@ -10,6 +10,8 @@ declare const RINTAWA_DEV: boolean;
 declare const createDevInbox: typeof makeDevInbox;
 declare const createReactions: typeof makeReactions;
 type Entry = { entryId: string; messageId: string; attribution?: { name: string; actorId?: string } | null; message: { role: string; text: string; revision?:string } };
+type Recent = { conversation: Conversation & {lastEntryId?: string | null}; head: string | null; items?: Entry[]; older?: string | null };
+type Archived = { id:string; name:string; mine:boolean; text:string };
 export type ChatLink = { conversation: string; player: string; port: number; actorId?: string; botId?: string; remember?: boolean; reactions?: boolean; motion?: string; sessionId?: string; serverId?: string; replaceBot?: string; replaceChat?: string };
 type Binding = ChatLink & { gestureAck?:string; cursor: string; inboxHead: string; receipt?: Receipt };
 
@@ -68,13 +70,49 @@ export async function createChatSync(client: Client, reportError: (error: string
   }
 
   async function inbox(binding: Binding) {
-    const response = await minecraftRequest<{ messages?: Prompt[]; gesture?: Gesture; error?: string }>(client, {
+    const response = await minecraftRequest<{ messages?: Prompt[]; gesture?: Gesture; error?: string;
+      supportsHistory?:boolean; historyBefore?:string }>(client, {
       port: binding.port, inbox: binding.player,
       inbox_binding: { conversation: binding.conversation, head: binding.inboxHead, gesture:binding.gestureAck, session:binding.sessionId },
     });
     if (response.error==='stale-session') throw new StaleSession();
     if (!Array.isArray(response.messages)) throw new Error(t('queueConnection',{error:response.error ? ` (${response.error})` : ''}));
-    return {prompts:response.messages, gesture:response.gesture};
+    return {prompts:response.messages, gesture:response.gesture, supportsHistory:response.supportsHistory,
+      historyBefore:response.supportsHistory?response.historyBefore:undefined};
+  }
+
+  // The recent endpoint returns up to 32 entries in chronological order.
+  // Keep older-page cursors separate from the live forward cursor and mailbox ACKs.
+  async function restore(binding:Binding,page:Recent,before?:string,signal?:AbortSignal) {
+    const batches:Archived[][]=[[]];
+    const encoder=new TextEncoder();
+    let size=0, echoedPrompt:string|undefined;
+    for (const entry of page.items ?? []) {
+      const {role,text}=entry.message;
+      if ((role!=='user' && role!=='assistant') || !text.trim()) continue;
+      const mine=role==='user';
+      if (mine && binding.receipt?.messageId===entry.messageId) echoedPrompt=binding.receipt.event;
+      const name=(entry.attribution?.name || (mine?binding.player:t('narratorName')))
+        .replace(/[\x00-\x1f\x7f-\x9f]/g,' ').slice(0,256);
+      const parts=splitReply(text);
+      for (const [index,part] of parts.entries()) {
+        const id=index===0?entry.messageId:await partId(entry.messageId,index);
+        const row={id,mine,name,text:part};
+        const bytes=encoder.encode(JSON.stringify(row)).length+1;
+        if (size && size+bytes>44*1024) { batches.push([]); size=0; }
+        batches.at(-1)!.push(row);
+        size+=bytes;
+      }
+    }
+    for (const [index,rows] of batches.entries()) {
+      signal?.throwIfAborted();
+      const result=await minecraftRequest<{delivered?:boolean;error?:string}>(client,{port:binding.port,chat:{
+        role:'history',player:binding.player,sessionId:binding.sessionId,conversationId:binding.conversation,
+        serverId:binding.serverId,archive:{before,older:page.older,index,last:index===batches.length-1,rows,echoedPrompt}
+      }});
+      if (result.error==='stale-session') throw new StaleSession();
+      if (!result.delivered) throw new Error(t('deliveryError'));
+    }
   }
 
   async function signal(binding: Binding, role: 'start' | 'stop'): Promise<void> {
@@ -174,7 +212,17 @@ export async function createChatSync(client: Client, reportError: (error: string
       if (session===current) void inbox(binding).catch(error=>lost(current,error));
     },8000) : undefined;
     try {
-      const {prompts, gesture} = await acknowledgedInbox(current);
+      const {prompts, gesture, historyBefore} = await acknowledgedInbox(current);
+      if (historyBefore && session===current && !prompts.length) {
+        try {
+          const page=await chats.request<Recent>('recent',
+            {conversationId:binding.conversation,before:historyBefore},current.abort.signal);
+          if (page.items && session===current) await restore(binding,page,historyBefore,current.abort.signal);
+        } catch (error) {
+          if (lost(current,error)) return;
+          errors.push(message(error));
+        }
+      }
       if (receive && session === current && !blocked) {
         const head = prompts.findIndex(prompt => prompt.id === binding.inboxHead);
         const prompt = binding.receipt
@@ -324,7 +372,7 @@ export async function createChatSync(client: Client, reportError: (error: string
         && previous.port === link.port && previous.botId === link.botId ? previous.actorId : undefined;
     },
     async start(link: ChatLink) {
-      const recent = await chats.request<{ conversation: Conversation & { lastEntryId?: string | null }; head: string | null }>(
+      const recent = await chats.request<Recent>(
         'recent', { conversationId: link.conversation }, AbortSignal.timeout(4000),
       );
       const itemId = recent.conversation.characterId;
@@ -357,7 +405,11 @@ export async function createChatSync(client: Client, reportError: (error: string
       try {
         await signal(binding, 'start');
         started = true;
-        await inbox(binding);
+        const inboxState=await inbox(binding);
+        if (inboxState.supportsHistory && Array.isArray(recent.items)) {
+          await restore(binding,recent);
+          binding.cursor=recent.head ?? recent.conversation.lastEntryId ?? '';
+        }
         await save(binding);
       } catch (error) {
         if (started) await signal(binding, 'stop').catch(() => {});
@@ -406,6 +458,7 @@ function isMissingProvider(error: unknown) {
 
 function message(error: unknown) {
   if (isMissingProvider(error)) return t('primaryProvider');
+  if (error instanceof Error && error.message==='output-token-limit') return t('outputTokenLimit');
   if (error instanceof Error && ['provider-cooldown','http-status-429'].includes(error.message)) return t('providerBusy');
   return error instanceof Error ? error.message : t('connectionLost');
 }

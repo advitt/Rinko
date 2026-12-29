@@ -11,6 +11,71 @@ public final class Conversation {
     public record Line(UUID id,boolean mine,String name,String text,UUID bot,long received) {}
     private final ArrayList<Line> lines=new ArrayList<>();
     private volatile List<Line> view=List.of();
+    record Archived(UUID id, boolean mine, String name, String text) {
+        boolean valid() {
+            return id!=null && name!=null && name.length()<=256 && name.codePoints().noneMatch(Character::isISOControl)
+                    && text!=null && !text.isEmpty() && text.length()<=32768;
+        }
+    }
+    record Archive(UUID before, UUID older, int index, boolean last, List<Archived> rows, UUID echoedPrompt) {
+        boolean valid() {
+            return rows!=null && rows.size()<=64 && index>=0 && index<64
+                    && (before==null || !before.equals(older))
+                    && rows.stream().allMatch(row->row!=null && row.valid());
+        }
+    }
+    private final List<Archived> incoming=new ArrayList<>();
+    private int nextPart;
+    private boolean initialHistory;
+    private volatile UUID older, requested;
+
+    public void loadEarlier() {
+        if (connected()) requested=older;
+    }
+
+    UUID historyRequest() {
+        UUID cursor=requested;
+        return cursor!=null && cursor.equals(older)?cursor:null;
+    }
+
+    private void resetArchive() {
+        incoming.clear();
+        nextPart=0;
+        older=requested=null;
+        initialHistory=true;
+    }
+
+    // Commit a complete page at once, even if the transport had to split it.
+    boolean restore(Archive part,List<ChatMailbox.Prompt> pendingPrompts) {
+        if (!connected || !part.valid() || (part.before()==null ? !initialHistory
+                : !part.before().equals(historyRequest()))) return false;
+        if (part.index()==0) {
+            incoming.clear();
+            nextPart=0;
+        }
+        if (part.index()!=nextPart || incoming.size()+part.rows().size()>64) return false;
+        incoming.addAll(part.rows());
+        nextPart++;
+        if (!part.last()) return true;
+        if (initialHistory) {
+            // Preserve prompts typed during the handshake, except an echo
+            // already committed by Chat before a lost acknowledgement.
+            lines.removeIf(line->!line.mine() || line.id().equals(part.echoedPrompt())
+                    || pendingPrompts.stream().noneMatch(prompt->prompt.id().equals(line.id())));
+        }
+        var ids=new java.util.HashSet<UUID>();
+        for (var line:lines) ids.add(line.id());
+        var page=new ArrayList<Line>();
+        for (var row:incoming) if (ids.add(row.id()))
+            page.add(new Line(row.id(),row.mine(),row.name(),row.text(),null,0));
+        lines.addAll(0,page);
+        view=List.copyOf(lines);
+        incoming.clear();
+        initialHistory=false;
+        requested=null;
+        older=part.older();
+        return true;
+    }
     record Gesture(UUID id,UUID botId,UUID conversationId,String kind,String zone,String type,String result) {}
     private UUID conversation;
     private UUID world;
@@ -80,6 +145,7 @@ public final class Conversation {
         timed=false;
         gestures.clear();
         lines.clear();
+        resetArchive();
         view=List.of();
     }
 
@@ -93,6 +159,7 @@ public final class Conversation {
         if (!id.equals(conversation) || !java.util.Objects.equals(worldId,world)) reset(true);
         world=worldId;
         conversation=id;
+        resetArchive();
         gestures.clear();
         heartbeat(now,count);
         timed=true;

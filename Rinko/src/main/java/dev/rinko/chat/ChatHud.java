@@ -58,7 +58,7 @@ public final class ChatHud implements ClientModInitializer {
         var list=Conversation.LOCAL.history();
         if (list.isEmpty()) return null;
         var line=list.getLast();
-        if (line.mine() || System.nanoTime()-line.received()>Math.clamp(4+line.text().length()/14,5,16)*1_000_000_000L)
+        if (line.received()==0 || line.mine() || System.nanoTime()-line.received()>Math.clamp(4+line.text().length()/14,5,16)*1_000_000_000L)
             return null;
         return line;
     }

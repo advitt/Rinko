@@ -24,7 +24,9 @@ final class History {
     }
 
     static void scroll(double vertical) {
-        if (visible && adapter!=null) adapter.rootComponent.scrollLines(vertical);
+        if (!visible) return;
+        if (adapter!=null) adapter.rootComponent.scrollLines(vertical);
+        if (vertical>0 && (adapter==null || adapter.rootComponent.position()<=1)) Conversation.LOCAL.loadEarlier();
     }
 
     // A closed chat shows one complete bubble, always starting at the first line.
@@ -32,6 +34,7 @@ final class History {
         var lines=Conversation.LOCAL.history();
         if (lines.isEmpty()) return;
         var last=lines.getLast();
+        if (last.received()==0) return;
         int seconds=last.mine()?4:Math.clamp(4+last.text().length()/14,5,16);
         if (System.nanoTime()-last.received()>seconds*1_000_000_000L) return;
         var font=net.minecraft.client.MinecraftClient.getInstance().textRenderer;
@@ -59,10 +62,12 @@ final class History {
         int available=ChatLayout.historyHeight(c.getScaledWindowHeight(),bottom);
         if (available<38) return;
         if (adapter==null || adapter.width()!=width || displayed!=lines) {
-            boolean keep=adapter!=null && adapter.rootComponent.manual && adapter.rootComponent.fromBottom()>1 && !displayed.isEmpty()
-                    && lines.size()>=displayed.size() && displayed.getFirst()==lines.getFirst();
+            int prepended=displayed.isEmpty()?-1:lines.indexOf(displayed.getFirst());
+            boolean keep=adapter!=null && adapter.rootComponent.manual && prepended>=0
+                    && (prepended>0 || adapter.rootComponent.fromBottom()>1)
+                    && lines.size()>=displayed.size()+prepended && displayed.getFirst()==lines.get(prepended);
             double offset=keep ? adapter.rootComponent.position() : 0;
-            int count=keep ? unread+lines.size()-displayed.size() : 0;
+            int count=keep ? unread+lines.size()-displayed.size()-prepended : 0;
             reset();
             unread=count;
             var children=new ArrayList<Component>();
@@ -72,6 +77,7 @@ final class History {
                 int gap=i==0?0:lines.get(i-1).mine()==line.mine()?3:6;
                 var row=wrap(line,width-26);
                 int h=MessageBubble.bubbleHeight(row.size());
+                if (keep && prepended>0 && i==prepended) offset+=contentHeight+gap;
                 children.add(new MessageBubble(false).content(row,line.mine(),0).animate(i==lines.size()-1?line.received():0)
                         .sizing(Sizing.fill(),Sizing.fixed(h)).margins(Insets.top(gap)));
                 contentHeight+=h+gap;

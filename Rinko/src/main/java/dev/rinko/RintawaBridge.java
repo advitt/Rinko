@@ -335,6 +335,11 @@ public final class RintawaBridge implements ModInitializer {
             response.put("messages",box.messages());
             if (server.isHost(player.getGameProfile())) {
                 Conversation.LOCAL.heartbeat(now,box.size());
+                if (Conversation.LOCAL.enabled()) {
+                    response.put("supportsHistory",true);
+                    var before=Conversation.LOCAL.historyRequest();
+                    if (before!=null) response.put("historyBefore",before);
+                }
                 AvatarSignals.heartbeat(inbox.sessionId(),now);
                 var event=contacts ? Conversation.LOCAL.nextGesture(selectedBot,inbox.gestureAck(),now)
                         : Conversation.LOCAL.recentGesture(selectedBot,now);
@@ -433,6 +438,11 @@ public final class RintawaBridge implements ModInitializer {
             return 200;
         }
         if (!box.live(now)) return 410;
+        // Archived messages belong only to the local history. They must never
+        // reach the ordinary chat, speech animation or gesture paths.
+        if ("history".equals(message.role())) {
+            return local && Conversation.LOCAL.restore(message.archive(),box.messages()) ? 200 : 410;
+        }
         Delivery key = new Delivery(player.getUuid(), box.route().world(), message.conversationId(), message.messageId());
         if (delivered.containsKey(key)) {
             return 200;
@@ -492,11 +502,13 @@ public final class RintawaBridge implements ModInitializer {
     record Chat(UUID conversationId, UUID messageId, String player, String character, String text,
                         String role, UUID botId, UUID promptId, boolean remember, UUID sessionId,
                         UUID worldId, UUID serverId, UUID replaceBot, UUID replaceChat, String actorId, boolean contacts,
-                        AvatarSignals.Traits motion, AvatarSignals.Cue cue, Speech speech) {
-        boolean startsSpeech() { return speech==null || speech.index()==0; }
+                        AvatarSignals.Traits motion, AvatarSignals.Cue cue, Speech speech, Conversation.Archive archive) {
+        boolean startsSpeech() { return archive==null && (speech==null || speech.index()==0); }
         int speechLength() { return speech==null ? text.length() : speech.length(); }
         boolean valid() {
             if (sessionId==null || conversationId==null || player==null || !player.matches("[a-zA-Z0-9_]{1,16}")) return false;
+            if ("history".equals(role)) return archive!=null && archive.valid() && cue==null && speech==null;
+            if (archive!=null) return false;
             if ("start".equals(role) || "stop".equals(role)) return true;
             return (role==null || "assistant".equals(role) || "user".equals(role)) && messageId != null
                     && character != null && !character.isBlank() && character.length() <= 256

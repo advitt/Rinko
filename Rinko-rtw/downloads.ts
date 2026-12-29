@@ -105,12 +105,10 @@ export function setupDownloads(client: Client) {
   function showWarning(code: string) {
     const deadline=retryAt>Date.now() ? retryAt : 0;
     const available = versions.some(v => v.id===0) ? 'fallback' : versions.length ? 'cached' : 'tryLater';
-    put(status,msg('githubOffline'));
-    put(message, () => {
-      const reason = code!=='release-limit' ? t('githubOffline') : !deadline ? t('limit')
+    const reason = () => code!=='release-limit' ? t('githubOffline') : !deadline ? t('limit')
         : t('limitUntil',{time:new Date(deadline).toLocaleTimeString(getLocale(), {hour:'2-digit',minute:'2-digit',second:'2-digit'})});
-      return reason+' '+t(available);
-    });
+    put(status,reason);
+    put(message,()=>reason()+' '+t(available));
   }
 
   async function refresh(manual: boolean, retry = false) {

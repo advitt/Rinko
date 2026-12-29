@@ -133,13 +133,15 @@ impl Minecraft {
                     "properties":{"tool":{"type":"string","enum":minecraft.tool_names()},
                         "arguments":{"type":"string"}},"required":["tool","arguments"]});
                 let messages = state.minecraft_messages(true)?;
+                // Inherit the active preset just like the narrative reply. Reasoning models
+                // may use most of a small per-call budget before emitting any tool JSON.
                 call(
                     id.into(),
                     &state.config.inference,
                     "generate",
                     INFERENCE_INPUT,
                     json!({"messages":messages,"modelChoice":state.config.model_choice,
-                        "maxOutputTokens":384,"responseSchema":schema}),
+                        "maxOutputTokens":null,"responseSchema":schema}),
                 )
             }
             Phase::Guard => call(

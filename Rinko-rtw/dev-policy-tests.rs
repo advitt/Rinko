@@ -24,6 +24,8 @@ fn minecraft_bridge_uses_recent_context_and_reports_partial_failure_once() {
     next!("inspect",schema,json!({"bindingId":"bound","tools":[{"name":"perform_steps"}],"state":{}}));
     let x::Next::Calls {calls}=&reply.next else {panic!()};
     let data: Value=serde_json::from_str(calls[0].input["messages"][1]["content"].as_str().unwrap()).unwrap();
+    // The AI provider's active preset controls the whole generation, including reasoning.
+    assert_eq!(calls[0].input.get("maxOutputTokens"),Some(&Value::Null));
     assert_eq!(data["request"],"ну иди тогда строй");
     assert_eq!(data["recent"][0]["text"],"мост через обрыв из земли");
     let args=json!({"steps":"equip dirt; bridge look 32"});
