@@ -6,6 +6,12 @@ import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.RaycastContext;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import dev.byakushiki.api.BotInteractions;
@@ -96,6 +102,29 @@ public final class Awareness {
         return stack.isEmpty()?"empty":Registries.ITEM.getId(stack.getItem()).toString();
     }
 
+    // Sample only on inspection. A single crosshair ray misses even nearby trees.
+    static List<Map<String,Object>> visibleLogs(BotPlayerEntity bot) {
+        var world=bot.getServerWorld();
+        var eye=bot.getEyePos();
+        var facing=bot.getRotationVec(1);
+        var logs=new ArrayList<Map<String,Object>>();
+        int rays=0;
+        for (var pos:BlockPos.iterateOutwards(bot.getBlockPos(),12,5,12)) {
+            if (!world.isChunkLoaded(pos) || !world.getBlockState(pos).isIn(BlockTags.LOGS)) continue;
+            var target=Vec3d.ofCenter(pos);
+            var to=target.subtract(eye);
+            if (to.lengthSquared()>144 || to.normalize().dotProduct(facing)<=.3) continue;
+            if (++rays>32) break;
+            var hit=world.raycast(new RaycastContext(eye,target,RaycastContext.ShapeType.OUTLINE,
+                    RaycastContext.FluidHandling.NONE,bot));
+            if (hit.getType()!=HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) continue;
+            logs.add(Map.of("block",Registries.BLOCK.getId(world.getBlockState(pos).getBlock()).toString(),
+                    "x",pos.getX(),"y",pos.getY(),"z",pos.getZ()));
+            if (logs.size()==3) break;
+        }
+        return logs;
+    }
+
     static Map<String,Object> snapshot(BotPlayerEntity bot) {
         var a=of(bot);
         var world=bot.getServerWorld();
@@ -108,12 +137,20 @@ public final class Awareness {
         data.put("standingOn",view.standingOn());
         if (view.lookingAt()!=null) data.put("lookingAt",view.lookingAt());
         data.put("nearbyVisible",view.nearbyVisible());
+        data.put("facing",bot.getHorizontalFacing().asString());
+        var hit=bot.raycast(8,1,false);
+        if (hit instanceof BlockHitResult block && hit.getType()==HitResult.Type.BLOCK) {
+            var pos=block.getBlockPos();
+            data.put("lookingAtPosition",Map.of("x",pos.getX(),"y",pos.getY(),"z",pos.getZ(),"face",block.getSide().asString()));
+        }
+        data.put("visibleLogsWithin12",visibleLogs(bot));
         data.put("self",Map.of("model",a.body,"pose",bot.getPose().name(),"mainHand",item(bot.getMainHandStack()),
                 "offHand",item(bot.getOffHandStack()),"onFire",bot.isOnFire(),"inWater",bot.isTouchingWater(),
                 "holdingHands",a.holding,"beingPetted",a.petting));
         var player=a.owner==null?null:world.getPlayerByUuid(a.owner);
         if (player!=null && BotPerception.visible(bot,player,24))
             data.put("player",Map.of("distance",Math.round(player.distanceTo(bot)*10)/10.0,
+                    "facing",player.getHorizontalFacing().asString(),"x",player.getBlockX(),"y",player.getBlockY(),"z",player.getBlockZ(),
                     "pose",player.getPose().name(),"mainHand",item(player.getMainHandStack()),"model",a.playerBody));
         data.put("recentEvents",a.moments.recent(bot.getServer().getTicks()));
         return data;

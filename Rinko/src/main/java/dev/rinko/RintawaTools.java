@@ -29,6 +29,12 @@ final class RintawaTools {
     private final List<Tool> tools = List.of(
             new Tool("get_bot_state", "Read position, health, hunger, inventory and current task.", false,
                     List.of(BOT), this::state),
+            new Tool("perform_steps", "Execute once for hotbar, building, block actions and multi-step requests. Report confirmed results only.", true,
+                    List.of(BOT, OPERATION, PLAYER, new Argument("steps","string",
+                            "1-16 steps separated by ; e.g. slot 3; equip dirt; bridge look 32. "
+                            + "slot 1..9 | equip ID | collect/give/bring/drop ID N | goto/look/place/mine/interact X Y Z | use | "
+                            + "pillar height(1..32) | bridge look/north/east/south/west maxDistance(1..64) to cross first gap. look=player heading.",
+                            null,null)),this::perform),
             new Tool("go_to", "Move the bot to block coordinates in its current dimension.", true,
                     List.of(BOT, OPERATION, integer("x", -29_999_984, 29_999_984),
                             integer("y", -2032, 2031), integer("z", -29_999_984, 29_999_984)),
@@ -66,7 +72,9 @@ final class RintawaTools {
 
     Object handle(JsonObject request, boolean controlEnabled, UUID linkedBot, String linkedPlayer) {
         if (request.isEmpty()) {
-            return Map.of("tools", tools.stream().map(tool -> tool.describe(controlEnabled)).toList());
+            // Existing panels accept eight model tools. Inspect already calls get_bot_state separately.
+            return Map.of("tools", tools.stream().filter(tool -> !controlEnabled || !tool.name().equals("get_bot_state"))
+                    .map(tool -> tool.describe(controlEnabled)).toList());
         }
         try {
             if (!request.keySet().equals(java.util.Set.of("name", "arguments"))) {
@@ -119,7 +127,19 @@ final class RintawaTools {
                 operation.job.cancel();
             } else if (operation.followTarget == null && System.nanoTime() - operation.started >= TIMEOUT) {
                 operation.finish("failed", "timeout");
-                operation.job.cancel();
+                operation.stop();
+            } else if (operation.plan!=null) {
+                try {
+                    if (operation.plan.tick()) operation.finish("completed",null);
+                } catch (RuntimeException ex) {
+                    String reason=ex.getMessage();
+                    if (!(ex instanceof IllegalArgumentException) || reason==null || !reason.matches("[a-z-]{1,50}")) {
+                        org.slf4j.LoggerFactory.getLogger(RintawaTools.class).warn("Rinko step failed",ex);
+                        reason="step-failed";
+                    }
+                    operation.finish("failed",reason);
+                    operation.stop();
+                }
             }
         }
     }
@@ -128,11 +148,41 @@ final class RintawaTools {
         BotPlayerEntity bot = bot(args);
         var items = BotInventory.totals(bot, BotInventory.Slots.ALL,
                 stack -> Registries.ITEM.getId(stack.getItem()).toString());
+        var hotbar=new LinkedHashMap<Integer,String>();
+        for (int slot=0;slot<9;slot++) {
+            var stack=bot.getInventory().getStack(slot);
+            if (!stack.isEmpty()) hotbar.put(slot+1,Registries.ITEM.getId(stack.getItem())+" x"+stack.getCount());
+        }
         return Map.of("botId", bot.getUuid().toString(), "name", bot.getGameProfile().getName(),
+                "hotbar",Map.of("selectedSlot",bot.getInventory().selectedSlot+1,"slots",hotbar),
                 "dimension", bot.getWorld().getRegistryKey().getValue().toString(),
                 "position", Map.of("x", bot.getX(), "y", bot.getY(), "z", bot.getZ()),
                 "health", bot.getHealth(), "hunger", bot.getHungerManager().getFoodLevel(),
                 "inventory", items, "task", BotJob.status(bot), "perception", Awareness.snapshot(bot));
+    }
+
+    private boolean planning(BotPlayerEntity bot) {
+        return operations.values().stream().anyMatch(op -> op.bot==bot && op.plan!=null && op.running());
+    }
+
+    private Object perform(JsonObject args) {
+        UUID id=uuid(args,"operationId");
+        var previous=previousOperation(id,"perform_steps",args);
+        if (previous!=null) return previous.view();
+        var bot=bot(args);
+        var player=recipient(bot,args);
+        var plan=new BotPlan(bot,player,string(args,"steps"));
+        if (planning(bot)) throw new IllegalArgumentException("bot-busy");
+        for (var current:operations.values()) {
+            if (current.bot==bot && current.followTarget==player && current.running() && current.ownsTask())
+                cancelOperation(current);
+        }
+        if (BotJob.busy(bot)) throw new IllegalArgumentException("bot-busy");
+        reserveOperation();
+        var operation=new Operation(id,"perform_steps",args.deepCopy(),bot,null);
+        operation.plan=plan;
+        operations.put(id,operation);
+        return operation.view();
     }
 
     private Object goTo(JsonObject args) {
@@ -209,6 +259,7 @@ final class RintawaTools {
         var id = uuid(args, "operationId");
         var previous = previousOperation(id, "drop_item", args);
         if (previous != null) return previous.view();
+        if (planning(bot)) throw new IllegalArgumentException("bot-busy");
         var item = BotInventory.item(string(args, "item"));
         int count = number(args, "count");
         reserveOperation();
@@ -253,7 +304,7 @@ final class RintawaTools {
                 }
             }
         }
-        if (BotJob.busy(bot)) {
+        if (BotJob.busy(bot) || planning(bot)) {
             throw new IllegalArgumentException("bot-busy");
         }
         reserveOperation();
@@ -280,7 +331,7 @@ final class RintawaTools {
             boolean owned = operation.ownsTask();
             operation.finish(owned ? "cancelled" : "failed", owned ? null : "interrupted");
             if (owned) {
-                operation.job.cancel();
+                operation.stop();
             }
         }
     }
@@ -370,6 +421,8 @@ final class RintawaTools {
         private final ServerPlayerEntity followTarget;
         private final long started = System.nanoTime();
         private BotJob job;
+        private BotPlan plan;
+        private BotPlan.Progress progress;
         private Integer dropped;
         private String state = "running";
         private String reason;
@@ -387,10 +440,16 @@ final class RintawaTools {
         }
 
         private boolean ownsTask() {
-            return job != null && job.active();
+            return plan!=null ? plan.ownsTask() : job != null && job.active();
+        }
+
+        private void stop() {
+            if (plan!=null) plan.cancel();
+            else if (job!=null) job.cancel();
         }
 
         private void finish(String state, String reason) {
+            if (plan!=null) progress=plan.progress();
             this.state = state;
             this.reason = reason;
         }
@@ -398,11 +457,11 @@ final class RintawaTools {
         private Object view() {
             Integer transferred = job == null ? null : job.transferred();
             return new OperationView(id, tool, bot.getUuid(), state, reason, transferred, job == null ? dropped : job.dropped(),
-                    followTarget != null ? true : null);
+                    followTarget != null ? true : null,plan!=null && running()?plan.progress():progress);
         }
     }
 
     private record OperationView(UUID operationId, String tool, UUID botId, String state, String reason,
-                                 Integer transferred, Integer dropped, Boolean continuous) {
+                                 Integer transferred, Integer dropped, Boolean continuous, BotPlan.Progress progress) {
     }
 }

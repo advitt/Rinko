@@ -8,6 +8,7 @@ import net.fabricmc.api.ModInitializer;
 import org.junit.Test;
 
 import java.util.Map;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -29,11 +30,22 @@ public class AddonTest {
         var description = new Gson().toJsonTree(tools.handle(new JsonObject(), true)).getAsJsonObject();
         var names = description.getAsJsonArray("tools").asList().stream()
                 .map(tool -> tool.getAsJsonObject().get("name").getAsString()).collect(Collectors.toSet());
-        assertEquals(Set.of("get_bot_state", "go_to", "follow_player", "stop_following",
+        assertEquals(Set.of("perform_steps", "go_to", "follow_player", "stop_following",
                 "collect_item", "give_item", "drop_item", "bring_item", "task_status", "cancel_task"), names);
         var request = JsonParser.parseString("{\"name\":\"collect_item\",\"arguments\":{}}").getAsJsonObject();
         assertEquals(Map.of("error", "control-disabled"), tools.handle(request, false));
         assertEquals(Map.of("error", "invalid-arguments"), tools.handle(request, true));
+        request.addProperty("name","perform_steps");
+        assertEquals(Map.of("error","control-disabled"),tools.handle(request,false));
+        assertTrue(tools.handle(new JsonObject(),false).toString().contains("get_bot_state"));
+    }
+
+    @Test
+    public void planRejectsMalformedOrExcessiveSteps() {
+        assertEquals(4,BotPlan.parse("slot 4; equip dirt; bridge look 32; give apple 2").size());
+        for (var input:List.of("slot 0","slot 10","slot 1;","bridge up 3","bridge look 65",
+                "mine 1 2","slot 1; /give @a stone","use;".repeat(16)+"use","drop dirt 0"))
+            assertThrows(input,IllegalArgumentException.class,()->BotPlan.parse(input));
     }
 
     @Test

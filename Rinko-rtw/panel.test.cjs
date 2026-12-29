@@ -152,7 +152,7 @@ async function test(page) {
   const files={};
 
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.25').replaceAll('__SETUP_VERSION__','0.2.83-hug.12')],
+    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.26').replaceAll('__SETUP_VERSION__','0.2.83-hug.12')],
 
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
@@ -508,7 +508,7 @@ async function test(page) {
     for (const [id,kind,bytes] of [[20,'panel','504b030445'],[21,'windows','4d5a555044'],[22,'linux','504b030455']]) {
       const data=Uint8Array.from(bytes.match(/../g),x=>parseInt(x,16));
       const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
-      mock.updates.push({id,kind,version:'0.2.26',size:data.length,bytes,
+      mock.updates.push({id,kind,version:'0.2.27',size:data.length,bytes,
         digest:'sha256:'+Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('')});
     }
     mock.empty=mock.limited=mock.disconnected=false;
@@ -518,7 +518,7 @@ async function test(page) {
   await page.click('#updates summary');
   await page.click('#check-updates');
   await page.waitForSelector('#import-update:enabled');
-  assert.match(await label('update-badge'),/0\.2\.25 → 0\.2\.26/);
+  assert.match(await label('update-badge'),/0\.2\.26 → 0\.2\.27/);
   assert.equal(await page.evaluate(()=>mock.imports),undefined);
   await page.evaluate(()=>{mock.rejectUpdate=true;});
   await page.click('#save-update');
@@ -531,11 +531,11 @@ async function test(page) {
   await page.evaluate(()=>{mock.noImport=false;});
   await page.click('#import-update');
   await page.waitForSelector('#import-update',{state:'hidden'});
-  assert.match(await label('update-result'),/0\.2\.26/);
+  assert.match(await label('update-result'),/0\.2\.27/);
   assert.equal(await page.evaluate(()=>mock.imports),2);
   await page.click('#save-update');
   await page.waitForSelector('#save-update:enabled');
-  assert.equal(await page.evaluate(()=>mock.download),'Rinko-0.2.26.rtw');
+  assert.equal(await page.evaluate(()=>mock.download),'Rinko-0.2.27.rtw');
   for (const platform of ['windows','linux']) {
     await page.selectOption('#installer-os',platform);
     await page.click('#save-installer');

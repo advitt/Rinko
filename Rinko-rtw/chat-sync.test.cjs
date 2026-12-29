@@ -223,6 +223,7 @@ async function checkDelivery(base,tick) {
   let state={},allocated,entries=[],executions=0,failAck=false,failPart=false,stale=false,pages=0;
   const queue=[],sent=[],acks=[],errors=[];
   let saving,resume;
+  let hold,releaseFirst,refuse;
   const client={...base,
     getState:async()=>state,
     setState:async next=>{
@@ -263,8 +264,19 @@ async function checkDelivery(base,tick) {
         case 'allocate': return ok(allocated=[id(),id()]);
         case 'begin-attributed-append': return ok({status:'pending',operation,itemIds:allocated});
         case 'get-execution': return ok({profileId:id(),inputSchema:'test',config:{}});
-        case 'begin': executions++; return ok({status:'pending',operation:a.operation,deadlineMillis:1000});
-        case 'status': return ok(a.operation===operation
+        case 'begin':
+          if (refuse) {
+            refuse=false;
+            return reply({ok:false,error:{code:'provider-cooldown',outcome:'not-started'}});
+          }
+          executions++;
+          return ok({status:'pending',operation:a.operation,deadlineMillis:1000});
+        case 'status':
+          if (a.operation!==operation && hold) {
+            hold=false;
+            await new Promise(resolve=>{releaseFirst=resolve});
+          }
+          return ok(a.operation===operation
           ? {status:'committed',itemIds:allocated} : {status:'completed',progress:[],next:null,result:null,error:null});
         case 'release': return ok({});
         case 'get-message': return ok({expression:{emotion:'fear',intensity:.5}});
@@ -297,6 +309,32 @@ async function checkDelivery(base,tick) {
   assert.equal(acks.at(-1),second);
   saving=undefined;
   await sync.start(link);
+  // Even with the first AI reply suspended, both appends reach Chat and are ACKed.
+  const third=id(),fourth=id();
+  queue.push({id:third,text:'построй мост'});
+  hold=true;
+  const slow=tick();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(releaseFirst);
+  assert.equal(queue.length,0);
+  queue.push({id:fourth,text:'через обрыв'});
+  await tick();
+  assert.equal(queue.length,0);
+  assert.equal(executions,4);
+  assert.equal(state.inboxHead,fourth);
+  releaseFirst();
+  await slow;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(state.inboxHead,fourth);
+  assert.equal(state.receipt,undefined);
+  refuse=true;
+  queue.push({id:id(),text:'до отказа'},{id:id(),text:'после отказа'});
+  await tick();
+  assert.equal(sync.blocked,false);
+  assert.equal(queue.length,1);
+  await tick();
+  assert.equal(queue.length,0);
+  assert.equal(executions,5);
   const text='я'.repeat(19999)+'🙂 конец';
   entries=[{entryId:id(),messageId:id(),attribution:{actorId:link.actorId,name:'Rin'},
     message:{role:'assistant',revision:'1',text}}];

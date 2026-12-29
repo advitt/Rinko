@@ -91,7 +91,7 @@ export function createDevInbox(client: Client, chats: DomainClient) {
       receipt = { ...receipt, phase: 'execution' };
       await checkpoint(receipt);
       const profileId = actorId && config.profileId === profile.stockProfileId ? profile.profileId : config.profileId;
-      operation = await execution.begin(profileId, config.inputSchema, {
+      const admitted = await execution.begin(profileId, config.inputSchema, {
         config: profileId===profile.profileId ? {...config.config,characterExpressions:true} : config.config,
         request: {
           conversationId: conversation, trigger: { kind: 'message', messageId: receipt.messageId },
@@ -101,16 +101,26 @@ export function createDevInbox(client: Client, chats: DomainClient) {
         if (error instanceof ExecutionAdmissionUnknown) {
           await checkpoint({ ...receipt!, admission: {operation:error.operation, provider:error.provider} });
         }
+        // The user entry is already in Chat. An explicit refusal must not
+        // prevent later messages from being appended to that conversation.
+        if ((error instanceof DomainError || error instanceof BridgeError) && error.outcome==='not-started')
+          return async ():Promise<never>=>{ throw error; };
         throw error;
       });
+      if (typeof admitted==='function') return admitted;
+      operation=admitted;
     }
     // A lost admission acknowledgement must never start a second run.
     if (!operation) throw new Error(t('replyPending'));
+    await checkpoint({ ...receipt, admission: undefined, operation });
+    // The append is committed and the host owns this run. Observers must never
+    // write a receipt, which can now belong to a later message.
+    return () => observe(operation,signal);
+  };
+
+  async function observe(operation:ExecutionOperation,signal:AbortSignal) {
     try {
-      await checkpoint({ ...receipt, admission: undefined, operation });
       const result = await execution.observe(operation, signal);
-      // Only an explicit refusal can finish a command without a reply.
-      // A timeout, partial execution or lost acknowledgement remains reviewable.
       if (result.status === 'failed' && result.error?.outcome === 'not-started') {
         const reason = result.error.code;
         if (reason === 'primary-provider-required') return t('primaryProvider');
@@ -121,9 +131,8 @@ export function createDevInbox(client: Client, chats: DomainClient) {
     } finally {
       if (signal.aborted) await execution.cancel(operation).catch(() => {});
       await execution.release(operation).catch(() => {});
-      await checkpoint({ ...receipt, admission: undefined, operation: undefined });
     }
-  };
+  }
 }
 
 export type { Receipt };

@@ -1,4 +1,44 @@
 #[test]
+fn minecraft_bridge_uses_recent_context_and_reports_partial_failure_once() {
+    let mut request = initial(config());
+    let actor = Uuid::from_u128(2);
+    request.input["request"] = json!({"conversationId":Uuid::from_u128(3),"minecraftActor":actor,
+        "trigger":{"kind":"message","messageId":Uuid::from_u128(4)}});
+    let mut reply = step(request.clone()).unwrap();
+    macro_rules! next {
+        ($op:literal, $schema:expr, $value:expr) => {{
+            assert_eq!(operation(&reply), $op);
+            let r = result(&reply, $schema, $value);
+            reply = advance(&mut request, reply, vec![r]);
+        }};
+    }
+    let mut source=captured();
+    source["history"]["items"]=json!([
+        {"role":"user","text":"мост через обрыв из земли","label":null,"subject":null},
+        {"role":"assistant","text":"Начать?","label":"Rin","subject":actor},
+        {"role":"user","text":"ну иди тогда строй","label":null,"subject":null}]);
+    next!("capture",SOURCE,source);
+    next!("choose",DIRECTION,json!({"finish":false,"continueAfterReply":false,"subject":actor,
+        "attribution":{"label":"Rin"},"instruction":"Respond"}));
+    let schema="dev.rinko.minecraft.result@1";
+    next!("inspect",schema,json!({"bindingId":"bound","tools":[{"name":"perform_steps"}],"state":{}}));
+    let x::Next::Calls {calls}=&reply.next else {panic!()};
+    let data: Value=serde_json::from_str(calls[0].input["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(data["request"],"ну иди тогда строй");
+    assert_eq!(data["recent"][0]["text"],"мост через обрыв из земли");
+    let args=json!({"steps":"equip dirt; bridge look 32"});
+    next!("generate",INFERENCE,json!({"text":json!({"tool":"perform_steps","arguments":args.to_string()}).to_string()}));
+    next!("revalidate",SOURCE,json!({"valid":true}));
+    let x::Next::Calls {calls}=&reply.next else {panic!()};
+    assert_eq!(calls[0].input["arguments"],args);
+    next!("apply",schema,json!({"result":{"state":"running"}}));
+    next!("status",schema,json!({"result":{"state":"failed","reason":"bridge-incomplete","progress":{"placed":3}}}));
+    let x::Next::Calls {calls}=&reply.next else {panic!()};
+    let prompt=calls[0].input["messages"].to_string();
+    assert!(prompt.contains("minecraftResults") && prompt.contains("bridge-incomplete") && prompt.contains("placed"));
+}
+
+#[test]
 fn minecraft_bring_revalidates_after_stopping_follow() {
     let mut request = initial(config());
     let actor = Uuid::from_u128(2);

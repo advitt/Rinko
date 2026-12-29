@@ -47,7 +47,7 @@ def policy_with_minecraft(data):
     result = BytesIO()
     with ZipFile(BytesIO(data)) as source, ZipFile(result, "w", ZIP_DEFLATED) as destination:
         manifest = tomllib.loads(source.read("manifest.toml").decode())
-        version = manifest["version"] + "+rinko.6"
+        version = manifest["version"] + "+rinko.7"
         for entry in source.infolist():
             contents = source.read(entry)
             if entry.filename == "backend.wasm":

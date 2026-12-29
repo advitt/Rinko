@@ -43,6 +43,7 @@ export async function createChatSync(client: Client, reportError: (error: string
     binding: Binding; character: string; abort: AbortController; echoes: Map<string, string>;
     react?: ReturnType<typeof makeReactions>;
     pendingAck?: string;
+    observers: Set<Promise<void>>;
     timer?: ReturnType<typeof setTimeout>; work?: Promise<void>;
   } | null = null;
 
@@ -147,11 +148,28 @@ export async function createChatSync(client: Client, reportError: (error: string
     return true;
   }
 
+  function watch(current:NonNullable<typeof session>, run:Promise<void|string>, prompt?:Prompt) {
+    const task=run.then(refusal=>{
+      if (refusal && session===current && !current.abort.signal.aborted) notice=refusal;
+    }).catch(async error=>{
+      if (session!==current || current.abort.signal.aborted) return;
+      const binding=current.binding;
+      if (prompt && message(error)==='invalid-character-reply') {
+        notice=t('checkTask');
+        await minecraftRequest(client,{port:binding.port,chat:{
+          conversationId:binding.conversation, sessionId:binding.sessionId, player:binding.player,
+          role:'assistant', character:'Rinko', messageId:prompt.id, text:notice
+        }}).catch(()=>{});
+      } else notice=message(error);
+    }).finally(()=>current.observers.delete(task));
+    current.observers.add(task);
+  }
+
   async function poll(current: NonNullable<typeof session>) {
     const binding = current.binding;
     const errors: string[] = [];
-    // A provider can take longer than the 20 s lease. Renew during long
-    // execution.observe calls without starting a second consumer of /rin.
+    let backlog=false;
+    // Renew during slow append/admission without starting a second consumer.
     const keepAlive=binding.sessionId ? setInterval(()=>{
       if (session===current) void inbox(binding).catch(error=>lost(current,error));
     },8000) : undefined;
@@ -165,41 +183,35 @@ export async function createChatSync(client: Client, reportError: (error: string
         if (current.react && gesture) {
           // Consume each observation once, including during cooldown or an ambiguous paid turn.
           binding.gestureAck=gesture.id;
-          await current.react(gesture,binding,current.abort.signal,!!prompt || !!binding.receipt);
+          watch(current,current.react(gesture,binding,current.abort.signal,
+              !!prompt || !!binding.receipt || current.observers.size>0));
         }
         if (prompt) {
-          try {
-            const refusal = await receive(binding.conversation, prompt, current.abort.signal, binding.receipt, async receipt => {
-              await save({ ...binding, receipt });
-              binding.receipt = receipt;
-              if (receipt) current.echoes.set(receipt.messageId, prompt.id);
-            }, binding.actorId);
-            notice=refusal ?? '';
-          } catch (error) {
-            if (message(error)!=='invalid-character-reply') throw error;
-            notice=t('checkTask');
-            await minecraftRequest(client,{port:binding.port,chat:{
-              conversationId:binding.conversation, sessionId:binding.sessionId, player:binding.player,
-              role:'assistant', character:'Rinko', messageId:prompt.id, text:notice
-            }}).catch(()=>{});
-          }
+          const observe = await receive(binding.conversation, prompt, current.abort.signal, binding.receipt, async receipt => {
+            await save({ ...binding, receipt });
+            binding.receipt = receipt;
+            if (receipt) current.echoes.set(receipt.messageId, prompt.id);
+          }, binding.actorId);
+          notice='';
           await save({ ...binding, inboxHead: prompt.id, receipt: undefined });
           binding.inboxHead = prompt.id;
           binding.receipt = undefined;
+          watch(current,observe(),prompt);
           // Persist first. A lost response may only repeat this ACK, never the execution.
           if (binding.sessionId) {
             if (binding.serverId) current.pendingAck = prompt.id;
-            await acknowledgedInbox(current);
+            const after=await acknowledgedInbox(current);
+            backlog=after.prompts.some(p=>p.id!==prompt.id);
           }
         } else if (binding.receipt) {
           // Without the source text we can inspect a saved run but must not start another.
           const receipt=binding.receipt;
           if (receipt.phase==='execution' && (receipt.operation || receipt.admission)) {
-            const refusal = await receive(binding.conversation,{id:receipt.event,text:''},current.abort.signal,receipt,
+            const observe = await receive(binding.conversation,{id:receipt.event,text:''},current.abort.signal,receipt,
               async next=>{await save({...binding,receipt:next});binding.receipt=next;},binding.actorId);
-            notice=refusal ?? '';
             await save({...binding,receipt:undefined});
             binding.receipt=undefined;
+            watch(current,observe());
           } else {
             blocked=true;
             notice=t('checkResult');
@@ -271,7 +283,7 @@ export async function createChatSync(client: Client, reportError: (error: string
     }
     if (session === current && !current.abort.signal.aborted) {
       reportError([notice,...errors].filter(Boolean).join('\n'));
-      currentSchedule(current);
+      currentSchedule(current,backlog?0:350);
     }
   }
 
@@ -352,7 +364,8 @@ export async function createChatSync(client: Client, reportError: (error: string
         await minecraftRequest(client, {port: binding.port, clear_inbox: true, clear_inbox_id:binding.sessionId}).catch(() => {});
         throw error;
       }
-      const current = { binding, character, react: RINTAWA_DEV && link.reactions ? createReactions(client,chats) : undefined, abort: new AbortController(), echoes: new Map<string, string>() };
+      const current = { binding, character, react: RINTAWA_DEV && link.reactions ? createReactions(client,chats) : undefined,
+        abort: new AbortController(), echoes: new Map<string, string>(), observers:new Set<Promise<void>>() };
       if (binding.receipt) current.echoes.set(binding.receipt.messageId,binding.receipt.event);
       session = current;
       currentSchedule(current);
@@ -365,6 +378,7 @@ export async function createChatSync(client: Client, reportError: (error: string
         clearTimeout(current.timer);
         current.abort.abort();
         await current.work;
+        await Promise.allSettled(current.observers);
         try {
           if (current.pendingAck) {
             try { await acknowledgedInbox(current); }
@@ -381,8 +395,8 @@ export async function createChatSync(client: Client, reportError: (error: string
     },
   };
 
-  function currentSchedule(current: NonNullable<typeof session>) {
-    current.timer = setTimeout(() => (current.work = poll(current)), 2000);
+  function currentSchedule(current: NonNullable<typeof session>,delay=0) {
+    current.timer = setTimeout(() => (current.work = poll(current)), delay);
   }
 }
 
@@ -392,6 +406,7 @@ function isMissingProvider(error: unknown) {
 
 function message(error: unknown) {
   if (isMissingProvider(error)) return t('primaryProvider');
+  if (error instanceof Error && ['provider-cooldown','http-status-429'].includes(error.message)) return t('providerBusy');
   return error instanceof Error ? error.message : t('connectionLost');
 }
 

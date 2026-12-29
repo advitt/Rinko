@@ -51,7 +51,7 @@ public final class DialogueScreen extends BaseOwoScreen<StackLayout> {
 
     @Override protected void init() {
         int inset=height-inputY(client,height)-SINGLE;
-        int w=Math.clamp(width/3,164,252);
+        int w=Math.clamp(width/2,184,280);
         composer.sizing(Sizing.fixed(Math.min(w,width-72)),Sizing.fixed(SINGLE)).margins(Insets.bottom(inset));
         toggle.margins(Insets.of(0,inset,8,0));
         super.init();
@@ -214,8 +214,7 @@ public final class DialogueScreen extends BaseOwoScreen<StackLayout> {
         last=now;
         int x=composer.x(),y=top();
         int limit=bubbleBase();
-        if (bubbleLeft<panelWidth(width)+12) limit=Math.min(limit,bubbleTop-5);
-        if (command() && x<panelWidth(width)+12) limit=Math.min(limit,y-83);
+        if (command() && x<ChatLayout.historyWidth(width)+12) limit=Math.min(limit,y-83);
         String warning=warning();
         History.draw(c,limit);
         super.render(c,mx,my,delta);

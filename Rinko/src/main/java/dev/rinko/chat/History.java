@@ -27,15 +27,39 @@ final class History {
         if (visible && adapter!=null) adapter.rootComponent.scrollLines(vertical);
     }
 
+    // A closed chat shows one complete bubble, always starting at the first line.
+    static void preview(DrawContext c,int bottom) {
+        var lines=Conversation.LOCAL.history();
+        if (lines.isEmpty()) return;
+        var last=lines.getLast();
+        int seconds=last.mine()?4:Math.clamp(4+last.text().length()/14,5,16);
+        if (System.nanoTime()-last.received()>seconds*1_000_000_000L) return;
+        var font=net.minecraft.client.MinecraftClient.getInstance().textRenderer;
+        int limit=ChatLayout.previewWidth(c.getScaledWindowWidth());
+        int dots=font.getWidth("…");
+        var row=wrap(last,limit-2*MessageBubble.PAD-dots);
+        int n=Math.min(row.size(),ChatLayout.previewRows(c.getScaledWindowHeight(),bottom));
+        if (n==0) return;
+        int h=MessageBubble.bubbleHeight(n);
+        int width=MessageBubble.bubbleWidth(row,false)+(row.size()>n?dots:0);
+        int x=8,y=bottom-h;
+        round(c,x,y,width,h,8,last.mine()?ACCENT:0xf015121b);
+        int ink=last.mine()?0xff2b1746:0xfff8f2ff;
+        int top=y+MessageBubble.textInset(font.fontHeight);
+        for (int i=0;i<n;i++)
+            c.drawText(font,row.lines().get(i),x+MessageBubble.PAD,top+i*MessageBubble.STEP,ink,false);
+        if (row.size()>n) c.drawText(font,"…",x+width-MessageBubble.PAD-dots,top+(n-1)*MessageBubble.STEP,ink,false);
+    }
+
     static void draw(DrawContext c,int bottom) {
         if (!visible) return;
         var lines=Conversation.LOCAL.history();
         if (lines.isEmpty()) { reset(); return; }
-        int width=panelWidth(c.getScaledWindowWidth())+4;
-        int available=Math.min(bottom-23,Math.min(202,(int)(c.getScaledWindowHeight()*.48)));
+        int width=ChatLayout.historyWidth(c.getScaledWindowWidth())+4;
+        int available=ChatLayout.historyHeight(c.getScaledWindowHeight(),bottom);
         if (available<38) return;
         if (adapter==null || adapter.width()!=width || displayed!=lines) {
-            boolean keep=adapter!=null && adapter.rootComponent.fromBottom()>1 && !displayed.isEmpty()
+            boolean keep=adapter!=null && adapter.rootComponent.manual && adapter.rootComponent.fromBottom()>1 && !displayed.isEmpty()
                     && lines.size()>=displayed.size() && displayed.getFirst()==lines.getFirst();
             double offset=keep ? adapter.rootComponent.position() : 0;
             int count=keep ? unread+lines.size()-displayed.size() : 0;
@@ -57,7 +81,8 @@ final class History {
             adapter.rootComponent.child().children(children);
             adapter.inflateAndMount();
             if (keep) adapter.rootComponent.restore(offset);
-            else adapter.rootComponent.anchor(0);
+            else adapter.rootComponent.anchor(Math.max(0,MessageBubble.bubbleHeight(wrap(lines.getLast(),width-26).size())-height));
+            adapter.rootComponent.manual=keep;
             displayed=lines;
         }
         int height=Math.min(available,contentHeight);
@@ -79,6 +104,7 @@ final class History {
     }
 
     private static final class Panel extends ScrollContainer<FlowLayout> {
+        private boolean manual;
         Panel(Sizing width,Sizing height) {
             super(ScrollDirection.VERTICAL,width,height,Containers.verticalFlow(Sizing.fill(),Sizing.content()));
             scrollbarThiccness(2).fixedScrollbarLength(18);
@@ -91,6 +117,6 @@ final class History {
         void restore(double offset) { currentScrollPosition=scrollOffset=Math.min(maxScroll,offset); }
         double fromBottom() { return Math.max(0,maxScroll-scrollOffset); }
         void anchor(double offset) { currentScrollPosition=scrollOffset=Math.max(0,maxScroll-offset); }
-        void scrollLines(double amount) { scrollBy(-amount*20,true,true); }
+        void scrollLines(double amount) { manual=true; scrollBy(-amount*20,true,true); }
     }
 }

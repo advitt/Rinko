@@ -36,6 +36,90 @@ public class PickupGameTest implements FabricGameTest {
             for (int z = 0; z < 6; z++) test.setBlockState(x, 0, z, Blocks.STONE);
     }
 
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "planBridge", tickLimit = 900)
+    public void planBridge(TestContext test) {
+        floor(test);
+        for (int x=2;x<=4;x++) for (int z=0;z<6;z++) test.setBlockState(x,0,z,Blocks.AIR);
+        var world=test.getWorld();
+        String name=uniqueName();
+        var start=test.getAbsolute(new Vec3d(1.5,1,3.5));
+        var bot=BotManager.spawnBot(world.getServer(),world,start,-90,0,name).bot();
+        var profile=new com.mojang.authlib.GameProfile(UUID.randomUUID(),uniqueName());
+        var data=net.minecraft.server.network.ConnectedClientData.createDefault(profile,false);
+        var player=new net.minecraft.server.network.ServerPlayerEntity(world.getServer(),world,profile,data.syncedOptions());
+        var connection=new net.minecraft.network.ClientConnection(net.minecraft.network.NetworkSide.SERVERBOUND);
+        var channel=new io.netty.channel.embedded.EmbeddedChannel(connection);
+        var players=world.getServer().getPlayerManager();
+        players.onPlayerConnect(connection,player,data);
+        player.refreshPositionAndAngles(start.add(0,0,2),-90,0);
+        bot.getInventory().setStack(4,new ItemStack(Items.STICK));
+        bot.getInventory().setStack(10,new ItemStack(Items.DIRT,3));
+        var tools=new RintawaTools();
+        var request=new JsonObject();
+        var args=new JsonObject();
+        request.addProperty("name","perform_steps");
+        request.add("arguments",args);
+        args.addProperty("botId",bot.getUuidAsString());
+        args.addProperty("player",profile.getName());
+        args.addProperty("operationId",UUID.randomUUID().toString());
+        test.runAtEveryTick(tools::tick);
+        test.runAtTick(6,()->{
+            bot.changeGameMode(net.minecraft.world.GameMode.SURVIVAL);
+            bot.setYaw(-90);
+            bot.setPitch(0);
+            test.setBlockState(5,2,3,Blocks.OAK_LOG);
+            test.assertTrue(Awareness.visibleLogs(bot).toString().contains("oak_log"),"visible oak missed");
+            test.setBlockState(4,2,3,Blocks.STONE);
+            test.assertTrue(Awareness.visibleLogs(bot).isEmpty(),"saw oak through stone");
+            test.setBlockState(4,2,3,Blocks.AIR);
+            test.setBlockState(5,2,3,Blocks.AIR);
+            args.addProperty("steps","slot 5; slot 10");
+            test.assertTrue(tools.handle(request,true).toString().contains("invalid-step"),"invalid step accepted");
+            test.assertTrue(bot.getInventory().selectedSlot==0,"partial mutation");
+            args.addProperty("steps","slot 5; equip dirt; bridge look 6; slot 8");
+            var reply=tools.handle(request,true);
+            test.assertTrue(reply.toString().contains("running"),reply.toString());
+            test.assertTrue(tools.handle(request,true).equals(reply),"duplicate operation");
+        });
+        test.runAtTick(700,()->{
+            try {
+                test.assertTrue(bot.getInventory().selectedSlot==7 && bot.getInventory().getStack(10).isOf(Items.STICK)
+                        && bot.getInventory().count(Items.DIRT)==0,"unexpected inventory "+bot.getPos().subtract(start)+" "+BotJob.status(bot)+" "+tools.results());
+                bot.getInventory().setStack(4,new ItemStack(Items.DIRT,3));
+                var pos=bot.getBlockPos().north();
+                var xyz=pos.getX()+" "+pos.getY()+" "+pos.getZ();
+                args.addProperty("steps","equip dirt; place "+xyz+"; mine "+xyz+"; pillar 1");
+                args.addProperty("operationId",UUID.randomUUID().toString());
+                var result=tools.handle(request,true);
+                test.assertTrue(result.toString().contains("running"),result.toString());
+            } catch (Throwable error) {
+                tools.stopRunning();
+                BotManager.despawnBot(name);
+                players.remove(player);
+                channel.finishAndReleaseAll();
+                throw error;
+            }
+        });
+        test.runAtTick(875,()->{
+            try {
+                for (int x=2;x<=4;x++) test.assertTrue(test.getBlockState(new BlockPos(x,0,3)).isOf(Blocks.DIRT),
+                        "Missing bridge at "+x+" delta="+bot.getPos().subtract(start)+" dirt="+bot.getInventory().count(Items.DIRT));
+                test.assertTrue(bot.getX()>=start.x+3.5,"didn't cross "+bot.getPos().subtract(start));
+                var report=tools.results().toString();
+                test.assertTrue(report.contains("completed") && report.contains("placed=3") && report.contains("done=4"),report);
+                var second=tools.results().getLast().toString();
+                test.assertTrue(second.contains("completed") && second.contains("placed=2") && second.contains("mined=1")
+                        && bot.getY()>=start.y+1,second);
+            } finally {
+                tools.stopRunning();
+                BotManager.despawnBot(name);
+                players.remove(player);
+                channel.finishAndReleaseAll();
+            }
+            test.complete();
+        });
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "sessionJobs", tickLimit = 60)
     public void sessionJobs(TestContext test) {
         floor(test);
@@ -88,6 +172,36 @@ public class PickupGameTest implements FabricGameTest {
                 box.close();
                 test.assertTrue(independent.active(),"stop cancelled a replacement task");
                 independent.cancel();
+                var action=new JsonObject();
+                action.addProperty("name","perform_steps");
+                var params=new JsonObject();
+                params.addProperty("botId",bot.getUuidAsString());
+                params.addProperty("player",leader);
+                params.addProperty("operationId",UUID.randomUUID().toString());
+                params.addProperty("steps","slot 3; equip dirt; slot 9");
+                action.add("arguments",params);
+                var plans=new RintawaTools();
+                plans.handle(action,true);
+                for (int i=0;i<4;i++) plans.tick();
+                var partial=plans.results().toString();
+                test.assertTrue(partial.contains("not-enough-items") && partial.contains("done=1")
+                        && bot.getInventory().selectedSlot==2,partial);
+                params.addProperty("steps","slot 7; slot 9");
+                params.addProperty("operationId",UUID.randomUUID().toString());
+                plans.handle(action,true);
+                plans.tick();
+                plans.stopRunning();
+                plans.tick();
+                test.assertTrue(bot.getInventory().selectedSlot==6 && plans.results().toString().contains("cancelled"),
+                        plans.results().toString());
+                params.addProperty("operationId",UUID.randomUUID().toString());
+                params.addProperty("steps","collect dirt 2; slot 1");
+                bot.getInventory().setStack(2,new ItemStack(Items.DIRT,2));
+                var collect=plans.handle(action,true);
+                test.assertTrue(collect.toString().contains("running"),collect.toString());
+                plans.tick();
+                plans.stopRunning();
+                test.assertTrue(!BotJob.busy(bot),"orphan collect job");
                 box.open(route,UUID.randomUUID(),7);
                 args.addProperty("operationId",UUID.randomUUID().toString());
                 test.assertTrue(box.toolRequest(follow,true,leader,8).toString().contains("running"),"restart after close");

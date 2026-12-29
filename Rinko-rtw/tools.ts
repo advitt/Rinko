@@ -9,7 +9,8 @@ type Tool = {
   enabled: boolean;
   inputSchema: { required: string[]; properties: Record<string, unknown> };
 };
-type Operation = { operationId: string; state: keyof typeof states; reason?: string; transferred?: number; dropped?: number };
+type Operation = { operationId: string; state: keyof typeof states; reason?: string; transferred?: number; dropped?: number;
+  progress?: { done:number; total:number; placed:number; transferred:number; dropped:number } };
 type Action = { name: string; operationId?: string; response?: { result?: unknown; error?: string }; error?: string };
 type Target = ChatLink & { botId: string; sessionId: string };
 type Session = { target: Target; approval: object; last: string; update?: Promise<void>; closing?: boolean; timer?: ReturnType<typeof setTimeout> };
@@ -18,6 +19,7 @@ const states = { running: msg('running'), completed: msg('completed'), cancelled
 const labels: Record<string, Label> = {
   go_to: msg('goTo'), collect_item: msg('collect'), give_item: msg('give'), get_bot_state: msg('botState'),
   follow_player: msg('follow'),
+  perform_steps: msg('sequence'),
   drop_item: msg('drop'),
   bring_item: msg('bring'),
 };
@@ -34,6 +36,10 @@ const errors: Record<string, Label> = {
   'cannot-aim': msg('aimError'),
   'inventory-busy': msg('inventoryBusy'),
   'drop-refused': msg('dropRefused'),
+  'no-gap': msg('noGap'),
+  'no-landing': msg('noLanding'),
+  'bridge-incomplete': msg('incompleteBridge'),
+  'path-blocked': msg('blockedPath'),
 };
 
 export function createActions(client: Client, reportError: (error: string) => void, reportPoll: (error: string) => void) {
@@ -66,6 +72,10 @@ export function createActions(client: Client, reportError: (error: string) => vo
       const description = document.createElement('span');
       put(description, () => [
         resolve(labels[name] ?? name), resolve(states[value.state]),
+        value.progress ? `${value.progress.done}/${value.progress.total}` : '',
+        value.progress?.placed ? t('blocksPlaced',{n:value.progress.placed}) : '',
+        value.progress?.transferred ? t('transferred',{n:value.progress.transferred}) : '',
+        value.progress?.dropped ? t('dropped',{n:value.progress.dropped}) : '',
         value.transferred === undefined ? '' : t('transferred',{n:value.transferred}),
         value.dropped === undefined ? '' : t('dropped',{n:value.dropped}),
         value.reason ? resolve(errors[value.reason] ?? value.reason) : ''

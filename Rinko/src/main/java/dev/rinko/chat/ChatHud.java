@@ -22,7 +22,6 @@ public final class ChatHud implements ClientModInitializer {
     private static final MinecraftClient MC=MinecraftClient.getInstance();
     private static final WeakHashMap<Conversation.Line,Row> rows=new WeakHashMap<>();
     private static final WeakHashMap<Conversation.Line,Row> previews=new WeakHashMap<>();
-    static int bubbleLeft=Integer.MAX_VALUE,bubbleTop;
     private Conversation.Line seen;
     private OwoUIAdapter<StackLayout> speech;
     private MessageBubble preview;
@@ -34,7 +33,6 @@ public final class ChatHud implements ClientModInitializer {
     static int inputY(MinecraftClient mc,int h) {
         return h-(mc.interactionManager!=null && mc.interactionManager.hasStatusBars()?74:47);
     }
-    static int panelWidth(int w) { return Math.clamp((int)(w*.30),118,224); }
 
     static Row wrap(Conversation.Line line,int limit) {
         return wrap(line,limit,rows);
@@ -95,19 +93,16 @@ public final class ChatHud implements ClientModInitializer {
             screenY=.5f-.5f*point.y/point.w;
         });
         HudRenderCallback.EVENT.register((c,tick)->{
-            bubbleLeft=Integer.MAX_VALUE;
-            if (!MC.options.hudHidden && MC.currentScreen instanceof dev.byakushiki.avatar.client.ActionWheel) {
-                History.draw(c,Math.min(inputY(MC,c.getScaledWindowHeight())-7,c.getScaledWindowHeight()*2/3));
-                return;
-            }
             if (MC.options.hudHidden || MC.currentScreen!=null && !(MC.currentScreen instanceof DialogueScreen)) return;
+            if (MC.currentScreen instanceof DialogueScreen dialog && (History.visible || dialog.command())) return;
             var line=recent();
             int historyBottom=inputY(MC,c.getScaledWindowHeight())-7;
-            if (line==null) {
-                if (MC.currentScreen==null) History.draw(c,historyBottom);
+            int w=c.getScaledWindowWidth(),h=c.getScaledWindowHeight();
+            if (MC.currentScreen==null && History.visible && (line==null || seen!=line || w<500)) {
+                History.preview(c,historyBottom);
                 return;
             }
-            int w=c.getScaledWindowWidth(),h=c.getScaledWindowHeight();
+            if (line==null) return;
             int base=MC.currentScreen instanceof DialogueScreen dialog?dialog.bubbleBase():historyBottom;
             var row=wrap(line,Math.min(164,w/2-18),previews);
             int bw=MessageBubble.bubbleWidth(row,true);
@@ -120,13 +115,10 @@ public final class ChatHud implements ClientModInitializer {
                 boolean right=px+gap+bw<=w-5;
                 x=right?px+gap:px-gap-bw;
                 y=Math.clamp(py-bh-4,5,Math.max(5,base-bh));
-                if (x<5 || History.visible && !Conversation.LOCAL.history().isEmpty() && x<panelWidth(w)+12) {
+                if (x<5) {
                     side=false;x=(w-bw)/2;y=base-bh;
                 }
             }
-            if (MC.currentScreen instanceof DialogueScreen dialog && dialog.command()) return;
-            bubbleLeft=x; bubbleTop=y;
-            if (MC.currentScreen==null) History.draw(c,x<panelWidth(w)+12?Math.min(historyBottom,y-5):historyBottom);
             int age=(int)((System.nanoTime()-line.received())/1_000_000);
             y+=(int)(6*Math.exp(-age/70.0));
             if (speech==null) {
