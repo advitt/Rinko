@@ -5,6 +5,8 @@ pub(super) enum Route {
     Chat,
     Observe,
     Local(Decision),
+    Bridge,
+    Retry,
     Plan,
 }
 
@@ -138,6 +140,41 @@ fn item(name: &str) -> Option<&str> {
 
 pub(super) fn route(text: &str) -> Route {
     let normalized = text.trim().to_lowercase().replace('ё', "е");
+    // A retry only becomes an order if the current visible conversation
+    // resolves it to a simple bridge request. Never inherit a list of steps.
+    let plain = normalized.trim_end_matches(['?', '!', '.']).trim();
+    if matches!(
+        plain,
+        "а сейчас получится"
+            | "а теперь получится"
+            | "сейчас получится"
+            | "теперь получится"
+            | "а сейчас"
+            | "а теперь"
+            | "will it work now"
+    ) {
+        return Route::Retry;
+    }
+    let imperative = normalized.trim_end_matches(['!', '.']).trim();
+    let imperative = imperative.strip_prefix("ну ").unwrap_or(imperative);
+    let imperative = imperative.strip_prefix("попробуй ").unwrap_or(imperative);
+    let imperative = imperative
+        .strip_suffix(" через обрыв")
+        .unwrap_or(imperative);
+    if matches!(
+        imperative,
+        "построй мост"
+            | "построить мост"
+            | "мост построить"
+            | "мост построй"
+            | "строй мост"
+            | "сделай мост"
+            | "построй мостик"
+            | "build a bridge"
+            | "build the bridge"
+    ) {
+        return Route::Bridge;
+    }
     if let Some(d) = direct(&normalized) {
         return Route::Local(d);
     }

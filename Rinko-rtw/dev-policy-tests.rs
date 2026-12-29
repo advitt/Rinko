@@ -185,8 +185,17 @@ fn petting_continue_projects_only_the_recipient_and_cannot_plan_tools() {
 
 // Runs an entire message through the policy with a simulated game and provider.
 // Count only generate operations. The one eligible speaker makes choose local.
-fn minecraft_turn(mut rows: Vec<Value>, discovered: Value, plan: Option<Value>, effect: Value) -> (Vec<Value>,Vec<Value>,usize) {
+fn minecraft_turn(rows: Vec<Value>, discovered: Value, plan: Option<Value>, effect: Value) -> (Vec<Value>,Vec<Value>,usize) {
+    let (prompts,effects,reads,text)=simulate_minecraft(rows,discovered,plan,effect,"Ответ персонажа");
+    assert!(text.contains("Ответ персонажа"));
+    (prompts,effects,reads)
+}
+
+fn simulate_minecraft(mut rows: Vec<Value>, discovered: Value, plan: Option<Value>, effect: Value,
+                      response:&str) -> (Vec<Value>,Vec<Value>,usize,String) {
+    let mut published=String::new();
     let mut cfg = config();
+    cfg.character_expressions = true;
     cfg.max_outputs = 4;
     cfg.preset = Some("preset".into());
     let mut request = initial(cfg);
@@ -194,6 +203,12 @@ fn minecraft_turn(mut rows: Vec<Value>, discovered: Value, plan: Option<Value>, 
     request.input["request"] = json!({"conversationId":Uuid::from_u128(3),"minecraftActor":actor,
         "trigger":{"kind":"message","messageId":Uuid::from_u128(4)}});
     let mut reply = step(request.clone()).unwrap();
+    let x::Next::Check { call } = &reply.next else {panic!("missing expression check")};
+    assert_eq!(call.operation,"publish-expression");
+    let checked=x::CallResult{id:call.id.clone(),status:x::Status::Completed,output_schema:OUTPUT.into(),
+        value:Value::Null,error:None,receipt:Value::Null};
+    reply=advance(&mut request,reply,vec![checked]);
+    let cue=json!({"emotion":"joy","intensity":0.85,"attention":{"target":"speaker"}});
     let mut prompts = vec![];
     let mut effects = vec![];
     let mut inspected = 0;
@@ -201,7 +216,7 @@ fn minecraft_turn(mut rows: Vec<Value>, discovered: Value, plan: Option<Value>, 
     let game = "dev.rinko.minecraft.result@1";
     for _ in 0..18 {
         if matches!(reply.next, x::Next::Finish { .. }) {
-            return (prompts, effects, inspected);
+            return (prompts, effects, inspected, published);
         }
         let x::Next::Calls {calls}=&reply.next else {panic!("unexpected termination")};
         assert_eq!(calls.len(),1);
@@ -234,7 +249,7 @@ fn minecraft_turn(mut rows: Vec<Value>, discovered: Value, plan: Option<Value>, 
                     plan.as_ref().unwrap().to_string()
                 } else {
                     assert!(input["messages"].to_string().contains("currentResponse"));
-                    "Ответ персонажа".into()
+                    json!({"text":response,"expression":cue}).to_string()
                 };
                 (INFERENCE,json!({"text":content}))
             }
@@ -244,9 +259,10 @@ fn minecraft_turn(mut rows: Vec<Value>, discovered: Value, plan: Option<Value>, 
                 effects.push(input.clone());
                 (game,effect.clone())
             }
-            "finalize" => {
+            "publish-expression" => {
                 assert!(validated);
-                assert!(input.to_string().contains("Ответ персонажа"));
+                assert_eq!(input["expression"],cue);
+                published=input["text"].as_str().unwrap().to_owned();
                 (OUTPUT,json!({"capture":{"opaque":"next"}}))
             }
             op => panic!("unexpected extra operation {op}"),
@@ -323,5 +339,74 @@ fn minecraft_one_plan_and_one_reply_including_after_success() {
         for forbidden in ["private-link","private-id","hidden-description","hidden-debug"] {
             assert!(!request.contains(forbidden));
         }
+    }
+}
+
+fn ravine_game(survey:Value)->Value {
+    json!({"bindingId":"bound","tools":[{"name":"perform_steps","inputSchema":{"required":["steps"]}}],
+        "state":{"hotbar":{"selectedSlot":4,"slots":{"4":"minecraft:dirt x15","5":"minecraft:cobblestone x24"}},
+            "bridgeAhead":survey}})
+}
+
+fn retry_history() -> Vec<Value> {
+    vec![
+        json!({"role":"user","text":"ну попробуй мост построить"}),
+        json!({"role":"assistant","subject":Uuid::from_u128(2),"text":"Не вышло, у меня всего 15."}),
+        json!({"role":"user","text":"а сейчас получится?"}),
+        json!({"role":"user","text":"а сейчас получится?"}),
+        json!({"role":"assistant","subject":Uuid::from_u128(2),"text":"Пока не пробовала."}),
+        json!({"role":"user","text":"а сейчас получится?"}),
+    ]
+}
+
+#[test]
+fn minecraft_bridge_retry_goes_by_fresh_stock_and_never_executes_observation_text() {
+    let short=ravine_game(json!({"blocksRequired":47,"hotbarBlocks":39,"missing":8}));
+    for rows in [retry_history()[..1].to_vec(),retry_history()] {
+        let (prompts,effects,reads,text)=simulate_minecraft(rows,short.clone(),None,Value::Null,
+            "Один блок земли ушёл, но ни один ещё не лёг. Из 15 так и осталось 15.");
+        assert_eq!((prompts.len(),effects.len(),reads),(1,0,1));
+        assert!(prompts[0].to_string().contains("not-started"));
+        assert!(text.contains("47") && text.contains("39") && text.contains("8") && !text.contains("15"));
+    }
+    let game=ravine_game(json!({"blocksRequired":47,"hotbarBlocks":47,"missing":0,"step":"drop dirt 1"}));
+    let (prompts,effects,reads)=minecraft_turn(retry_history(),game,None,
+        json!({"result":{"state":"completed","progress":{"placed":47,"done":1,"total":1}}}));
+    assert_eq!((prompts.len(),effects.len(),reads),(1,1,1));
+    assert_eq!(effects[0]["name"],"perform_steps");
+    assert_eq!(effects[0]["arguments"],json!({"steps":"bridge look 64"}));
+    let prompt=prompts[0].to_string();
+    assert!(prompt.contains("completed") && prompt.contains("placed") && prompt.contains("47"));
+}
+
+#[test]
+fn minecraft_bridge_recheck_uses_actual_server_failure_and_keeps_the_character_question() {
+    let game=ravine_game(json!({"blocksRequired":47,"hotbarBlocks":47,"missing":0}));
+    let (_,effects,_,text)=simulate_minecraft(retry_history(),game,None,
+        json!({"result":{"state":"failed","reason":"not-enough-items",
+            "progress":{"placed":0,"bridgeStock":{"required":49,"available":39}}}}),
+        "Поделишься булыжником?");
+    assert_eq!(effects.len(),1);
+    assert!(text.contains("49") && text.contains("39") && text.contains("10") && text.contains("Поделишься булыжником?"));
+}
+
+#[test]
+fn minecraft_bridge_retry_does_not_replay_other_commands_or_cross_turn_boundaries() {
+    let game=ravine_game(json!({"blocksRequired":47,"hotbarBlocks":60,"missing":0}));
+    for unrelated in [
+        json!({"role":"user","text":"не строй мост"}),
+        json!({"role":"user","text":"выбери пятый слот"}),
+        json!({"role":"user","text":"построй мост и дай мне хлеб"}),
+        json!({"role":"user","text":"как построить мост?"}),
+        json!({"role":"assistant","subject":Uuid::from_u128(8),"text":"построй мост"}),
+    ] {
+        let rows=vec![json!({"role":"user","text":"построй мост"}),unrelated,
+            json!({"role":"user","text":"а сейчас получится?"})];
+        let (prompts,effects,_)=minecraft_turn(rows,game.clone(),None,Value::Null);
+        assert!(effects.is_empty() && prompts.len()==1);
+    }
+    for survey in [Value::Null, json!({"unavailable":"no-landing"}), json!({"missing":0})] {
+        let (prompts,effects,_)=minecraft_turn(retry_history(),ravine_game(survey),None,Value::Null);
+        assert!(effects.is_empty() && prompts[0].to_string().contains("not-started"));
     }
 }

@@ -185,6 +185,72 @@ public class PickupGameTest implements FabricGameTest {
         });
     }
 
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "ravine", tickLimit = 2400)
+    public void slopedRavine(TestContext test) {
+        // A real approach with three steps down, grass in the way and a rising far bank.
+        var world=test.getWorld();
+        var start=test.getAbsolute(new Vec3d(5.11,12,5.57));
+        var origin=BlockPos.ofFloored(start).down();
+        var chunks=new java.util.HashSet<net.minecraft.util.math.ChunkPos>();
+        for (int x=-36;x<=1;x++) for (int z=-22;z<=1;z++) {
+            var chunk=new net.minecraft.util.math.ChunkPos(origin.add(x,0,z));
+            if (chunks.add(chunk) && !world.setChunkForced(chunk.x,chunk.z,true)) chunks.remove(chunk);
+            for (int y=-7;y<=3;y++) world.setBlockState(origin.add(x,y,z),Blocks.AIR.getDefaultState());
+        }
+        for (var offset:new int[][]{{0,0,0},{-1,-1,0},{-1,-2,-1},{-2,-3,-1},{-3,-3,-1},
+                {-3,-6,-2},{-31,-6,-19},{-32,-6,-19},{-33,-5,-19},{-33,-3,-20},
+                {-34,-6,-16},{-34,-5,-17},{-35,-3,-17}}) {
+            for (int y=-7;y<=offset[1];y++)
+                world.setBlockState(origin.add(offset[0],y,offset[2]),Blocks.GRASS_BLOCK.getDefaultState());
+        }
+        world.setBlockState(origin.add(-1,-1,-1),Blocks.SHORT_GRASS.getDefaultState());
+        var name=uniqueName();
+        float yaw=120.617f;
+        var bot=BotManager.spawnBot(world.getServer(),world,start,yaw,0,name).bot();
+        var task=new java.util.concurrent.atomic.AtomicReference<BotPlan>();
+        test.runAtEveryTick(()->{
+            if (test.getTick()<6) return;
+            boolean done=false;
+            try {
+                if (task.get()==null) {
+                    bot.changeGameMode(net.minecraft.world.GameMode.SURVIVAL);
+                    bot.setYaw(yaw);
+                    bot.getInventory().setStack(3,new ItemStack(Items.DIRT,15));
+                    bot.getInventory().setStack(4,new ItemStack(Items.COBBLESTONE,24));
+                    bot.getInventory().selectedSlot=3;
+                    var report=BridgeCrossing.inspect(bot,yaw);
+                    test.assertTrue(Integer.valueOf(47).equals(report.get("blocksRequired"))
+                            && Integer.valueOf(39).equals(report.get("hotbarBlocks"))
+                            && Integer.valueOf(8).equals(report.get("missing")),report.toString());
+                    bot.getInventory().setStack(4,new ItemStack(Items.COBBLESTONE,32));
+                    var fresh=BridgeCrossing.inspect(bot,yaw);
+                    test.assertTrue(fresh.get("missing").equals(0),fresh.toString());
+                    task.set(new BotPlan(bot,bot,"bridge look 64"));
+                }
+                if (!task.get().tick()) {
+                    test.assertTrue(test.getTick()<2370,"bridge timed out");
+                    return;
+                }
+                test.assertTrue(bot.isOnGround() && bot.getX()<origin.getX()-31,"did not reach the other side");
+                test.assertTrue(task.get().progress().placed()==47 && bot.getInventory().count(Items.DIRT)==0
+                                && bot.getInventory().count(Items.COBBLESTONE)==0,
+                        "material estimate did not match");
+                done=true;
+                test.complete();
+            } catch (Throwable e) {
+                done=true;
+                throw new IllegalArgumentException(e+" at "+bot.getPos().subtract(start)+" tick="+test.getTick()
+                        +" progress="+(task.get()==null?"":task.get().progress()),e);
+            } finally {
+                if (done) {
+                    if (task.get()!=null) task.get().cancel();
+                    BotManager.despawnBot(name);
+                    for (var chunk:chunks) world.setChunkForced(chunk.x,chunk.z,false);
+                }
+            }
+        });
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "wideBridge", tickLimit = 2100)
     public void wideBridge(TestContext test) {
         // A diagonal span whose bank is just outside the old 32-block example.

@@ -55,6 +55,13 @@ edits = [
      '        let planned = match self.stage {'),
     ("        if self.config.preset.is_none() {\n            return 0;",
      "        if self.minecraft.is_some() || self.config.preset.is_none() {\n            return 0;"),
+    ("                let joined;\n                let text = if let Some(prefix) = self.response_prefix.take() {",
+     """                let stock_reply = if !stop && result.status == x::Status::Completed {
+                    self.minecraft_stock_reply(text)
+                } else { None };
+                let text = stock_reply.as_deref().unwrap_or(text);
+                let joined;
+                let text = if let Some(prefix) = self.response_prefix.take() {"""),
     ("    fn advance(&mut self, results: &[x::CallResult], stop: bool) -> Result<x::Next, &'static str> {",
      "    fn advance(&mut self, results: &[x::CallResult], stop: bool) -> Result<x::Next, &'static str> {\n"
      "        if matches!(self.stage, Stage::Inference) {\n"
