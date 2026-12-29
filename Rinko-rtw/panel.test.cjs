@@ -77,7 +77,7 @@ function host() {
           {id:1,version:'0.3.0',channel:'main',size:5,digest:await digestFor(1)},
           {id:5,version:'0.2.83-hug.16',channel:'dev',size:5,digest:await digestFor(5)},
           {id:4,version:'0.2.83-hug.14',channel:'dev',size:5,digest:await digestFor(4)},
-          {id:6,version:'0.2.83-hug.12',channel:'dev',size:5,digest:await digestFor(6)},
+          {id:6,version:'0.2.83-hug.17',channel:'dev',size:5,digest:await digestFor(6)},
           {id:3,version:'invalid/name',channel:'dev',size:5,digest:await digestFor(3)}]});
       }
       if (arg.open_installer) {
@@ -98,7 +98,7 @@ function host() {
         if(op.op==='confirm'){mock.done=true;return reply({ticket:4});}
         if(op.op==='status' && mock.done && !mock.lostStatus){mock.lostStatus=true;return [];}
         if(op.op==='status')return reply(mock.done?{phase:'done',path:'instances/Дом у озера/.minecraft/mods'}:
-          {phase:'ready',path:mock.folder==='mods'?'mods':'Дом у озера/.minecraft/mods',install:['rinko-0.2.83-hug.12.jar','byakushiki-0.2.5.jar'],
+          {phase:'ready',path:mock.folder==='mods'?'mods':'Дом у озера/.minecraft/mods',install:['rinko-0.2.83-hug.17.jar','byakushiki-0.2.6.jar'],
            backup:['rinko-0.2.83-hug.11.jar'],keep:['fabric-api-0.116.9+1.21.1.jar']});
         throw Error(op.op);
       }
@@ -176,7 +176,7 @@ async function test(page) {
   const files={};
 
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.31').replaceAll('__SETUP_VERSION__','0.2.83-hug.12')],
+    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.31').replaceAll('__SETUP_VERSION__','0.2.83-hug.17')],
 
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
@@ -517,7 +517,7 @@ async function test(page) {
   }
   assert.equal(await page.evaluate(()=>mock.installerRequests.length),beforeSwitch);
   assert.equal(await page.evaluate(()=>mock.done),false);
-  await page.selectOption('#release','0.2.83-hug.12');
+  await page.selectOption('#release','0.2.83-hug.17');
   assert.ok(await page.isHidden('#changes'));
   assert.ok(await page.isHidden('#install-action'));
   await page.evaluate(()=>{mock.folder='mods';});
@@ -534,7 +534,7 @@ async function test(page) {
   await page.selectOption('#installer-os','windows');
   await page.click('#save-installer');
   await page.waitForSelector('#save-installer:enabled');
-  assert.match(await page.evaluate(()=>mock.download),/^Rinko-Setup-0\.2\.83-hug\.12(_dark)?\.exe$/);
+  assert.match(await page.evaluate(()=>mock.download),/^Rinko-Setup-0\.2\.83-hug\.17(_dark)?\.exe$/);
   assert.match(await label('download-notice'),/отменено/);
   await page.evaluate(()=>{mock.cancelDownload=false;window.setTheme('dark');mock.badHash=true;});
   await page.selectOption('#installer-os','linux');
@@ -543,7 +543,7 @@ async function test(page) {
   await page.evaluate(()=>{mock.badHash=false;});
   await page.click('#save-installer');
   await page.waitForSelector('#download-notice[data-state=saved]');
-  assert.equal(await page.evaluate(()=>mock.download),'Rinko-Setup-Linux-0.2.83-hug.12_dark.jar');
+  assert.equal(await page.evaluate(()=>mock.download),'Rinko-Setup-Linux-0.2.83-hug.17_dark.jar');
   await page.selectOption('#release','0.3.0');
   await page.evaluate(()=>{mock.disconnected=true;});
   await page.click('#check-releases');
@@ -614,16 +614,16 @@ async function test(page) {
   await page.evaluate(()=>{mock.updates=[];mock.rejectUpdate=false;});
   await page.click('#updates summary');
   const beforeLimit = await page.evaluate(()=>{
-    mock.cache={entries:[{id:0,channel:'dev',version:'0.2.83-hug.12',size:1880544,digest:'sha256:'+'a'.repeat(64)}],
+    mock.cache={entries:[{id:0,channel:'dev',version:'0.2.83-hug.17',size:1948049,digest:'sha256:'+'a'.repeat(64)}],
       warning:'release-limit',retryAt:Date.now()+60000};
     return mock.releaseChecks;
   });
   await page.click('#check-releases');
   await page.waitForFunction(()=>document.querySelector('#release-note').textContent.includes('Лимит GitHub'));
   assert.equal(await page.evaluate(()=>mock.manual),true);
-  assert.equal(await value('release'),'0.2.83-hug.12');
+  assert.equal(await value('release'),'0.2.83-hug.17');
   assert.ok(await page.isEnabled('#open-installer'));
-  assert.match(await label('release-note'),/до .*Запасной файл для скачивания — hug\.12\. Установленная версия не изменилась/);
+  assert.match(await label('release-note'),/до .*Запасной файл для скачивания — hug\.17\. Установленная версия не изменилась/);
   await page.click('#check-releases');
   assert.equal(await page.evaluate(()=>mock.releaseChecks),beforeLimit+1);
   await page.evaluate(()=>{ mock.bots=[]; mock.online=true; mock.players=['Alex']; });

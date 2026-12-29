@@ -98,7 +98,7 @@
   "limitUntil": "Límite de GitHub hasta las {time}.",
   "limit": "Límite de GitHub alcanzado.",
   "githubOffline": "GitHub no está disponible.",
-  "fallback": "Descarga de reserva — hug.12. La versión instalada no ha cambiado.",
+  "fallback": "Descarga de reserva — hug.17. La versión instalada no ha cambiado.",
   "outputTokenLimit": "Se agotaron los tokens antes de completar la respuesta. Revisa el límite de respuesta del perfil de IA activo y el registro de tareas.",
   "cached": "Se muestran las versiones guardadas.",
   "tryLater": "Inténtalo más tarde.",

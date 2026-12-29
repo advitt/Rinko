@@ -16,11 +16,11 @@ static class Catalog {
 // Only the release number and light/dark preference travel in the suggested
 // filename. They cannot select another repository, URL, command or destination.
 static class Online {
-    internal const string DefaultVersion="0.2.83-hug.12";
-    const string BaseVersion="0.2.5";
+    internal const string DefaultVersion="0.2.83-hug.17";
+    const string BaseVersion="0.2.6";
     const string FabricVersion="0.116.9+1.21.1";
-    const string RinkoDigest="bdb9d359f1fe11c5f8db4d2ebe13f9691028275a29b7e6cc18d0e3190f51b506";
-    const string BaseDigest="84bc616b6e2bc585d91e10252dfbaeabd936b217f95561a29b93a06b3e7efe33";
+    const string RinkoDigest="c725736a155b3064f12b35827f987c3c4875d2b02628b4e110e1d56b5f1736b4";
+    const string BaseDigest="95ceaf7afcc0e4d925ee4f15667590f59d699659cca98344e5111b111231d955";
     const string FabricDigest="462d688976d93e61658d3045e660db20c2a7c2c912b22a6926db22c8c23321ef";
 
     internal static string Selection(string file,out bool dark) {

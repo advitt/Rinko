@@ -72,10 +72,11 @@ processResources {
     from('../LICENSE')
     from('../LICENSING.md')
     from('../Byakushiki-Avatar/THIRD-PARTY-NOTICES.txt')
-    inputs.properties(version: project.version, byakushiki: project.byakushiki_version)
+    // Older Rinko installers still provide the compatible 0.2.5 API.
+    inputs.properties(version: project.version, byakushiki: project.byakushiki_min_version)
 
     filesMatching("fabric.mod.json") {
-        expand version: project.version, byakushiki: project.byakushiki_version
+        expand version: project.version, byakushiki: project.byakushiki_min_version
     }
 }
 

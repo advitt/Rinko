@@ -49,7 +49,7 @@ export async function listReleases(client:Client, manual = false) {
   const {result} = await wait(client, undefined, undefined, manual);
   if (!Array.isArray(result.entries)) throw Error('invalid-response');
   const entries = result.entries.filter(x => Number.isSafeInteger(x.id) &&
-    (x.id>0 || (x.id===0 && !!result.warning && x.version==='0.2.83-hug.12')) &&
+    (x.id>0 || (x.id===0 && !!result.warning && x.version==='0.2.83-hug.17')) &&
     (x.channel==='dev' || x.channel==='main') && /^[0-9][a-zA-Z0-9.+-]{0,47}$/.test(x.version) &&
     Number.isSafeInteger(x.size) && x.size>0 && x.size<=12*1024*1024 && /^sha256:[0-9a-f]{64}$/.test(x.digest));
   const updates=(result.updates ?? []).filter(u=>['panel','windows','linux'].includes(u.kind) &&

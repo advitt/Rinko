@@ -49,9 +49,9 @@ impl Source {
         format!("{}-{}.jar", self.id, self.version)
     }
     fn all(rinko: Source) -> Vec<Self> {
-        vec![rinko, Self{id:"byakushiki",version:"0.2.5".into(),size:4094456,
-            url:"https://github.com/advitt/Byakushiki/releases/download/v0.2.5/byakushiki-0.2.5.jar".into(),
-            digest:"sha256:84bc616b6e2bc585d91e10252dfbaeabd936b217f95561a29b93a06b3e7efe33".into()},
+        vec![rinko, Self{id:"byakushiki",version:"0.2.6".into(),size:4098504,
+            url:"https://github.com/advitt/Byakushiki/releases/download/v0.2.6/byakushiki-0.2.6.jar".into(),
+            digest:"sha256:95ceaf7afcc0e4d925ee4f15667590f59d699659cca98344e5111b111231d955".into()},
             Self{id:"fabric-api",version:"0.116.9+1.21.1".into(),size:2425600,
             url:"https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.116.9+1.21.1/fabric-api-0.116.9+1.21.1.jar".into(),
             digest:"sha256:462d688976d93e61658d3045e660db20c2a7c2c912b22a6926db22c8c23321ef".into()}]

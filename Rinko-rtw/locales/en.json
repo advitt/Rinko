@@ -98,7 +98,7 @@
   "limitUntil": "GitHub rate limit until {time}.",
   "limit": "GitHub rate limit reached.",
   "githubOffline": "GitHub is unavailable.",
-  "fallback": "Backup download available — hug.12. The installed version is unchanged.",
+  "fallback": "Backup download available — hug.17. The installed version is unchanged.",
   "outputTokenLimit": "The model reached its token limit before finishing. Check the active AI preset’s response limit and the task log.",
   "cached": "Showing saved versions.",
   "tryLater": "Try again later.",

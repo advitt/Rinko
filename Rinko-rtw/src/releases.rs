@@ -290,12 +290,12 @@ fn mods(rows: Vec<Release>) -> Vec<Offer> {
 // and must match the verified hash, even during a GitHub API outage.
 fn known_release() -> Offer {
     Offer {
-        download_url: "https://github.com/advitt/Rinko/releases/download/v0.2.83-hug.12/rinko-0.2.83-hug.12.jar".into(),
-        version: "0.2.83-hug.12".into(),
+        download_url: "https://github.com/advitt/Rinko/releases/download/v0.2.83-hug.17/rinko-0.2.83-hug.17.jar".into(),
+        version: "0.2.83-hug.17".into(),
         channel: "dev",
         id: 0, // Reserved for the verified fallback. GitHub asset IDs are positive.
-        size: 1_880_544,
-        digest: "sha256:bdb9d359f1fe11c5f8db4d2ebe13f9691028275a29b7e6cc18d0e3190f51b506".into(),
+        size: 1_948_049,
+        digest: "sha256:c725736a155b3064f12b35827f987c3c4875d2b02628b4e110e1d56b5f1736b4".into(),
     }
 }
 
@@ -760,7 +760,7 @@ mod tests {
         list.unavailable("release-limit", 100);
         assert_eq!(list.entries.len(), 1);
         assert_eq!(list.entries[0].id, 0);
-        assert_eq!(list.entries[0].version, "0.2.83-hug.12");
+        assert_eq!(list.entries[0].version, "0.2.83-hug.17");
         assert!(
             list.entries[0]
                 .download_url

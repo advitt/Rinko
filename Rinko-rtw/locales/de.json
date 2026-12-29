@@ -98,7 +98,7 @@
   "limitUntil": "GitHub-Limit bis {time}.",
   "limit": "GitHub-Limit erreicht.",
   "githubOffline": "GitHub ist nicht erreichbar.",
-  "fallback": "Ersatzdownload — hug.12. Die installierte Version bleibt unverändert.",
+  "fallback": "Ersatzdownload — hug.17. Die installierte Version bleibt unverändert.",
   "outputTokenLimit": "Das Tokenlimit wurde vor dem Ende der Antwort erreicht. Prüfe das Antwortlimit im aktiven KI-Profil und das Aufgabenprotokoll.",
   "cached": "Gespeicherte Versionen werden angezeigt.",
   "tryLater": "Versuchen Sie es später erneut.",

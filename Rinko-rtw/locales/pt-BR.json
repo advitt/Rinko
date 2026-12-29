@@ -98,7 +98,7 @@
   "limitUntil": "Limite do GitHub até {time}.",
   "limit": "Limite do GitHub atingido.",
   "githubOffline": "GitHub indisponível.",
-  "fallback": "Download alternativo — hug.12. A versão instalada não mudou.",
+  "fallback": "Download alternativo — hug.17. A versão instalada não mudou.",
   "outputTokenLimit": "O limite de tokens interrompeu a resposta. Confira o limite de resposta do perfil ativo da IA e o histórico de tarefas.",
   "cached": "Exibindo versões salvas.",
   "tryLater": "Tente mais tarde.",
