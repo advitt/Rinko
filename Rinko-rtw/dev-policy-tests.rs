@@ -21,14 +21,18 @@ fn minecraft_bridge_uses_recent_context_and_reports_partial_failure_once() {
     next!("choose",DIRECTION,json!({"finish":false,"continueAfterReply":false,"subject":actor,
         "attribution":{"label":"Rin"},"instruction":"Respond"}));
     let schema="dev.rinko.minecraft.result@1";
-    next!("inspect",schema,json!({"bindingId":"bound","tools":[{"name":"perform_steps"}],"state":{}}));
+    next!("inspect",schema,json!({"bindingId":"bound","tools":[{"name":"perform_steps"}],
+        "state":{"bridgeAhead":{"distance":36,"blocksRequired":49,"hotbarBlocks":55,"missing":0}}}));
     let x::Next::Calls {calls}=&reply.next else {panic!()};
     let data: Value=serde_json::from_str(calls[0].input["messages"][1]["content"].as_str().unwrap()).unwrap();
     // The AI provider's active preset controls the whole generation, including reasoning.
     assert_eq!(calls[0].input.get("maxOutputTokens"),Some(&Value::Null));
     assert_eq!(data["request"],"ну иди тогда строй");
     assert_eq!(data["recent"][0]["text"],"мост через обрыв из земли");
-    let args=json!({"steps":"equip dirt; bridge look 32"});
+    assert_eq!(data["minecraft"]["state"]["bridgeAhead"]["distance"],36);
+    let instructions=calls[0].input["messages"][0]["content"].as_str().unwrap();
+    assert!(instructions.contains("bridge look 64") && instructions.contains("bridgeAhead"));
+    let args=json!({"steps":"equip dirt; bridge look 64"});
     next!("generate",INFERENCE,json!({"text":json!({"tool":"perform_steps","arguments":args.to_string()}).to_string()}));
     next!("revalidate",SOURCE,json!({"valid":true}));
     let x::Next::Calls {calls}=&reply.next else {panic!()};

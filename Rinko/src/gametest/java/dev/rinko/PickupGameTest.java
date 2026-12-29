@@ -120,6 +120,149 @@ public class PickupGameTest implements FabricGameTest {
         });
     }
 
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "uphill", tickLimit = 600)
+    public void uphillBridge(TestContext test) { crossing(test,2,false,4); }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "downhill", tickLimit = 600)
+    public void downhillBridge(TestContext test) { crossing(test,-3,false,6); }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "terrain", tickLimit = 600)
+    public void diagonalBridge(TestContext test) { crossing(test,0,true,5); }
+
+    private void crossing(TestContext test,int rise,boolean corner,int cost) {
+        for (int x=0;x<8;x++) for (int z=0;z<8;z++) {
+            boolean near=corner?x<=1 && z<=1:x<=1;
+            boolean far=corner?x>=4 && z>=4:x>=5;
+            for (int y=0;y<=10;y++) test.setBlockState(x,y,z,
+                    near && y<=4 || far && y<=4+rise?Blocks.STONE:Blocks.AIR);
+        }
+        var world=test.getWorld();
+        String name=uniqueName();
+        float yaw=corner?-45:-90;
+        var start=test.getAbsolute(new Vec3d(1.5,5,corner?1.5:3.5));
+        var bot=BotManager.spawnBot(world.getServer(),world,start,yaw,0,name).bot();
+        var finish=test.getAbsolutePos(new BlockPos(corner?4:rise<0?7:5,5+rise,corner?4:3));
+        var ref=new java.util.concurrent.atomic.AtomicReference<BotPlan>();
+        test.runAtEveryTick(()->{
+            if (test.getTick()<6) return;
+            try {
+                if (ref.get()==null) {
+                    bot.changeGameMode(net.minecraft.world.GameMode.SURVIVAL);
+                    bot.setYaw(yaw);
+                    bot.getInventory().setStack(0,new ItemStack(Items.DIRT,cost-1));
+                    // A short search or insufficient supplies must leave both terrain and inventory intact.
+                    for (String failure:java.util.List.of("no-landing","not-enough-items")) {
+                        try {
+                            new BridgeCrossing(bot,"look",yaw,failure.equals("no-landing")?3:7).tick();
+                            throw new AssertionError("expected "+failure);
+                        } catch (IllegalArgumentException ex) {
+                            test.assertTrue(failure.equals(ex.getMessage()),"expected "+failure+", got "+ex);
+                        }
+                    }
+                    test.assertTrue(bot.getInventory().count(Items.DIRT)==cost-1,"preflight spent blocks");
+                    bot.getInventory().setStack(0,new ItemStack(Items.DIRT,cost));
+                    bot.getInventory().setStack(1,new ItemStack(Items.DIAMOND_BLOCK,2));
+                    ref.set(new BotPlan(bot,bot,"bridge look 7; slot 4"));
+                }
+                if (!ref.get().tick()) {
+                    test.assertTrue(test.getTick()<580,"taking too long");
+                    return;
+                }
+                test.assertTrue(bot.getBlockPos().equals(finish) && bot.isOnGround(),"missed landing "+finish);
+                test.assertTrue(ref.get().progress().placed()==cost && bot.getInventory().count(Items.DIRT)==0
+                        && bot.getInventory().count(Items.DIAMOND_BLOCK)==2,"incorrect material count");
+                test.assertTrue(bot.getInventory().selectedSlot==3 && !bot.getInputController().isAnyMovementPressed(),
+                        "next step did not resume cleanly");
+                BotManager.despawnBot(name);
+                test.complete();
+            } catch (Throwable e) {
+                String detail=" delta="+bot.getPos().subtract(start)+" remaining="+bot.getInventory().count(Items.DIRT)
+                        +" yaw="+bot.getYaw()+" pitch="+bot.getPitch()+" tick="+test.getTick();
+                if (ref.get()!=null) ref.get().cancel();
+                BotManager.despawnBot(name);
+                throw new IllegalArgumentException(e+detail,e);
+            }
+        });
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "wideBridge", tickLimit = 2100)
+    public void wideBridge(TestContext test) {
+        // A diagonal span whose bank is just outside the old 32-block example.
+        var world=test.getWorld();
+        var start=test.getAbsolute(new Vec3d(5.95,5,5.7));
+        var origin=BlockPos.ofFloored(start).down();
+        var end=origin.add(-21,0,-29);
+        var chunks=new java.util.HashSet<net.minecraft.util.math.ChunkPos>();
+        for (int x=-17;x<=7;x++) for (int z=-25;z<=7;z++) {
+            var chunk=new net.minecraft.util.math.ChunkPos(test.getAbsolutePos(new BlockPos(x,4,z)));
+            if (!chunks.contains(chunk) && world.setChunkForced(chunk.x,chunk.z,true)) chunks.add(chunk);
+            for (int y=1;y<=7;y++) test.setBlockState(x,y,z,Blocks.AIR);
+        }
+        world.setBlockState(origin,Blocks.GRASS_BLOCK.getDefaultState());
+        world.setBlockState(end,Blocks.GRASS_BLOCK.getDefaultState());
+        world.setBlockState(end.east().down(),Blocks.STONE.getDefaultState());
+        String name=uniqueName();
+        float yaw=144.6f;
+        var bot=BotManager.spawnBot(world.getServer(),world,start,yaw,0,name).bot();
+        var task=new java.util.concurrent.atomic.AtomicReference<BotPlan>();
+        test.runAtEveryTick(()->{
+            if (test.getTick()<6) return;
+            boolean finished=false;
+            try {
+                if (task.get()==null) {
+                    bot.changeGameMode(net.minecraft.world.GameMode.SURVIVAL);
+                    bot.setYaw(yaw);
+                    bot.getInventory().setStack(0,new ItemStack(Items.DIRT,15));
+                    bot.getInventory().setStack(1,new ItemStack(Items.COBBLESTONE,24));
+                    var report=BridgeCrossing.inspect(bot,yaw);
+                    test.assertTrue(Integer.valueOf(36).equals(report.get("distance"))
+                            && Integer.valueOf(49).equals(report.get("blocksRequired"))
+                            && Integer.valueOf(10).equals(report.get("missing")),report.toString());
+                    var shortPlan=new BotPlan(bot,bot,"equip dirt; bridge look 64");
+                    try {
+                        for (int i=0;i<3;i++) shortPlan.tick();
+                        throw new AssertionError("stock not checked");
+                    } catch (IllegalArgumentException e) {
+                        test.assertTrue("not-enough-items".equals(e.getMessage()),"unexpected error "+e);
+                        var progress=shortPlan.progress();
+                        test.assertTrue(progress.done()==1 && progress.placed()==0
+                                && progress.bridgeStock().equals(new BridgeCrossing.Supply(49,39)),progress.toString());
+                        shortPlan.cancel();
+                    }
+                    try {
+                        new BridgeCrossing(bot,"look",yaw,32);
+                        throw new AssertionError("range exceeded");
+                    } catch (IllegalArgumentException e) {
+                        test.assertTrue("no-landing".equals(e.getMessage()),"short scan "+e);
+                    }
+                    bot.getInventory().setStack(1,new ItemStack(Items.COBBLESTONE,34));
+                    task.set(new BotPlan(bot,bot,"equip dirt; bridge look 64"));
+                }
+                if (!task.get().tick()) {
+                    test.assertTrue(test.getTick()<2080,"too slow");
+                    return;
+                }
+                test.assertTrue(bot.getBlockPos().equals(end.up()) && bot.isOnGround(),"wrong exit");
+                test.assertTrue(task.get().progress().placed()==49 && bot.getInventory().count(Items.DIRT)==0
+                        && bot.getInventory().count(Items.COBBLESTONE)==0,"incorrect inventory");
+                for (var pos:BridgeRoute.line(origin,yaw,36))
+                    test.assertTrue(world.getBlockState(pos).isSideSolidFullSquare(world,pos,Direction.UP),"gap "+pos);
+                finished=true;
+                test.complete();
+            } catch (Throwable error) {
+                finished=true;
+                throw new IllegalArgumentException(error+" delta="+bot.getPos().subtract(start)+" tick="+test.getTick()
+                        +" progress="+(task.get()==null?"":task.get().progress()),error);
+            } finally {
+                if (finished) {
+                    if (task.get()!=null) task.get().cancel();
+                    BotManager.despawnBot(name);
+                    for (var chunk:chunks) world.setChunkForced(chunk.x,chunk.z,false);
+                }
+            }
+        });
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "sessionJobs", tickLimit = 60)
     public void sessionJobs(TestContext test) {
         floor(test);

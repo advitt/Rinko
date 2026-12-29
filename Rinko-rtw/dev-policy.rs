@@ -362,7 +362,11 @@ impl State {
             let instruction = format!("{instruction} Use recent turns only to resolve references in the latest request. \
                 Never execute older requests on their own. If available, prefer perform_steps for a sequence, selecting a hotbar slot, \
                 using an item, mining or placing a block, or building a bridge. Translate the player's words into the exact steps syntax. \
-                For 'возьми землю и строй мост через обрыв' use arguments {{\"steps\":\"equip dirt; bridge look 32\"}}. \
+                For 'возьми землю и строй мост через обрыв' use arguments {{\"steps\":\"equip dirt; bridge look 64\"}}. \
+                Bridge range is a search limit, not a block count. Respect a shorter explicit player limit. \
+                For a bridge in the player's direction read minecraft.state.bridgeAhead. If missing is positive and \
+                the request does not cover obtaining the missing materials, choose reply and explain the shortage. \
+                Do not start mining without permission. Report blocksRequired, hotbarBlocks and missing when relevant. \
                 For 'ну иди тогда строй' resolve what to build from recent turns. Use the player's facing for 'вперёд'. \
                 Do not invent coordinates. If the target or direction is unclear, choose reply to clarify. Never roleplay success.");
             return Ok(json!([{"role":"system","content":instruction},{"role":"user","content":data.to_string()}]));

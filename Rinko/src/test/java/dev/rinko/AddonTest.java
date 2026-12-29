@@ -49,6 +49,27 @@ public class AddonTest {
     }
 
     @Test
+    public void bridgeHeadingAlwaysKeepsConnectedFacesAndRespectsRange() {
+        var origin=new net.minecraft.util.math.BlockPos(-13,7,17);
+        for (int angle=-180;angle<180;angle++) {
+            var line=BridgeRoute.line(origin,angle,32);
+            var previous=origin;
+            for (var p:line) {
+                assertEquals(1,previous.getManhattanDistance(p));
+                assertEquals(origin.getY(),p.getY());
+                assertTrue(origin.getSquaredDistance(p)<=32*32);
+                previous=p;
+            }
+            assertTrue(previous.getManhattanDistance(origin)==line.size());
+            double radians=Math.toRadians(angle);
+            assertEquals(origin.getX()-32*Math.sin(radians),previous.getX(),1.2);
+            assertEquals(origin.getZ()+32*Math.cos(radians),previous.getZ(),1.2);
+        }
+        assertEquals(origin.east(64),BridgeRoute.line(origin,-90,64).getLast());
+        assertEquals(origin.north(6),BridgeRoute.line(origin,180,6).getLast());
+    }
+
+    @Test
     public void followModesFitExistingBridgeContract() {
         var tools = new RintawaTools();
         var gson = new Gson();

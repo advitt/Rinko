@@ -10,7 +10,8 @@ type Tool = {
   inputSchema: { required: string[]; properties: Record<string, unknown> };
 };
 type Operation = { operationId: string; state: keyof typeof states; reason?: string; transferred?: number; dropped?: number;
-  progress?: { done:number; total:number; placed:number; transferred:number; dropped:number } };
+  progress?: { done:number; total:number; placed:number; transferred:number; dropped:number;
+    bridgeStock?: {required:number;available:number} } };
 type Action = { name: string; operationId?: string; response?: { result?: unknown; error?: string }; error?: string };
 type Target = ChatLink & { botId: string; sessionId: string };
 type Session = { target: Target; approval: object; last: string; update?: Promise<void>; closing?: boolean; timer?: ReturnType<typeof setTimeout> };
@@ -70,6 +71,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
     for (const { name, value } of [...operations.values()].reverse()) {
       const row = document.createElement('li');
       const description = document.createElement('span');
+      const stock=value.progress?.bridgeStock;
       put(description, () => [
         resolve(labels[name] ?? name), resolve(states[value.state]),
         value.progress ? `${value.progress.done}/${value.progress.total}` : '',
@@ -78,7 +80,9 @@ export function createActions(client: Client, reportError: (error: string) => vo
         value.progress?.dropped ? t('dropped',{n:value.progress.dropped}) : '',
         value.transferred === undefined ? '' : t('transferred',{n:value.transferred}),
         value.dropped === undefined ? '' : t('dropped',{n:value.dropped}),
-        value.reason ? resolve(errors[value.reason] ?? value.reason) : ''
+        value.reason==='not-enough-items' && stock && stock.required>stock.available
+          ? t('bridgeStock',{...stock,missing:stock.required-stock.available})
+          : value.reason ? resolve(errors[value.reason] ?? value.reason) : ''
       ].filter(Boolean).join(' · '));
       row.append(description);
       if (session && ['running', 'unknown'].includes(value.state)) {

@@ -31,9 +31,9 @@ final class RintawaTools {
                     List.of(BOT), this::state),
             new Tool("perform_steps", "Execute once for hotbar, building, block actions and multi-step requests. Report confirmed results only.", true,
                     List.of(BOT, OPERATION, PLAYER, new Argument("steps","string",
-                            "1-16 steps separated by ; e.g. slot 3; equip dirt; bridge look 32. "
+                            "1-16 steps separated by ; e.g. slot 3; equip dirt; bridge look 64. "
                             + "slot 1..9 | equip ID | collect/give/bring/drop ID N | goto/look/place/mine/interact X Y Z | use | "
-                            + "pillar height(1..32) | bridge look/north/east/south/west maxDistance(1..64) to cross first gap. look=player heading.",
+                            + "pillar height(1..32) | bridge look/north/east/south/west maxDistance(1..64) to cross first gap. For look use state.bridgeAhead.step unless the player gives a range. Check missing blocks.",
                             null,null)),this::perform),
             new Tool("go_to", "Move the bot to block coordinates in its current dimension.", true,
                     List.of(BOT, OPERATION, integer("x", -29_999_984, 29_999_984),
@@ -100,6 +100,8 @@ final class RintawaTools {
                     || args.has("player") && !playerName(args).equalsIgnoreCase(linkedPlayer))) {
                 throw new IllegalArgumentException("tool-binding-changed");
             }
+            if (name.equals("get_bot_state") && linkedPlayer!=null)
+                return Map.of("result",state(args,linkedPlayer));
             return Map.of("result", tool.run().apply(args));
         } catch (IllegalArgumentException | ArithmeticException e) {
             return Map.of("error", e.getMessage() != null && e.getMessage().matches("[a-z-]{1,50}")
@@ -145,6 +147,10 @@ final class RintawaTools {
     }
 
     private Object state(JsonObject args) {
+        return state(args,null);
+    }
+
+    private Object state(JsonObject args,String linkedPlayer) {
         BotPlayerEntity bot = bot(args);
         var items = BotInventory.totals(bot, BotInventory.Slots.ALL,
                 stack -> Registries.ITEM.getId(stack.getItem()).toString());
@@ -153,12 +159,18 @@ final class RintawaTools {
             var stack=bot.getInventory().getStack(slot);
             if (!stack.isEmpty()) hotbar.put(slot+1,Registries.ITEM.getId(stack.getItem())+" x"+stack.getCount());
         }
-        return Map.of("botId", bot.getUuid().toString(), "name", bot.getGameProfile().getName(),
+        var report=new LinkedHashMap<String,Object>(Map.of("botId", bot.getUuid().toString(), "name", bot.getGameProfile().getName(),
                 "hotbar",Map.of("selectedSlot",bot.getInventory().selectedSlot+1,"slots",hotbar),
                 "dimension", bot.getWorld().getRegistryKey().getValue().toString(),
                 "position", Map.of("x", bot.getX(), "y", bot.getY(), "z", bot.getZ()),
                 "health", bot.getHealth(), "hunger", bot.getHungerManager().getFoodLevel(),
-                "inventory", items, "task", BotJob.status(bot), "perception", Awareness.snapshot(bot));
+                "inventory", items, "task", BotJob.status(bot), "perception", Awareness.snapshot(bot)));
+        if (linkedPlayer!=null && bot.isOnGround()) {
+            var player=bot.getServer().getPlayerManager().getPlayer(linkedPlayer);
+            if (player!=null && available(bot,player))
+                report.put("bridgeAhead",BridgeCrossing.inspect(bot,player.getYaw()));
+        }
+        return report;
     }
 
     private boolean planning(BotPlayerEntity bot) {

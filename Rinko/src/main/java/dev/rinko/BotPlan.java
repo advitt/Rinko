@@ -4,8 +4,6 @@ import dev.byakushiki.api.BotInventory;
 import dev.byakushiki.api.BotJob;
 import dev.byakushiki.bot.BotManager;
 import dev.byakushiki.bot.BotPlayerEntity;
-import dev.byakushiki.bot.CompanionSteps;
-import kaptainwutax.tungsten.helpers.BlockPlaceHelper;
 import net.minecraft.item.BlockItem;
 import net.minecraft.network.packet.c2s.play.PlayerActionC2SPacket.Action;
 import net.minecraft.registry.Registries;
@@ -27,7 +25,7 @@ import java.util.Locale;
 final class BotPlan {
     record Step(String action, String value, int count, BlockPos pos) {}
     record Progress(int done, int total, String step, int selectedSlot, String held,
-                    int placed, int mined, int transferred, int dropped) {}
+                    int placed, int mined, int transferred, int dropped, BridgeCrossing.Supply bridgeStock) {}
 
     static List<Step> parse(String source) {
         if (source.length()>1024) throw new IllegalArgumentException("plan-too-long");
@@ -75,7 +73,7 @@ final class BotPlan {
     private final ServerPlayerEntity player;
     private final ServerWorld world;
     private final List<Step> steps;
-    private final Direction facing;
+    private final float yaw;
     private int index, placed, mined, transferred, dropped, ticks;
     private BotJob job;
     private boolean finished;
@@ -83,13 +81,14 @@ final class BotPlan {
     private BlockPos mining;
     private float breakProgress;
     private boolean using;
-    private Construction build;
+    private Pillar build;
+    private BridgeCrossing bridge;
 
     BotPlan(BotPlayerEntity bot, ServerPlayerEntity player, String source) {
         this.bot=bot;
         this.player=player;
         world=bot.getServerWorld();
-        facing=player.getHorizontalFacing();
+        yaw=player.getYaw();
         steps=parse(source);
         // Validate the whole request before interrupting a follow or touching the world.
         for (Step s:steps) {
@@ -119,7 +118,7 @@ final class BotPlan {
     void cancel() {
         if (job!=null) job.cancel();
         if (build!=null && build.active() && build.owns()) bot.getTungstenContext().stopNavigation();
-        if (build!=null && !BotJob.busy(bot)) build.releaseWalk();
+        if (bridge!=null && !BotJob.busy(bot)) bridge.stop();
         if (mining!=null && !BotJob.busy(bot) && bot.getWorld()==world)
             bot.interactionManager.processBlockBreakingAction(mining,Action.ABORT_DESTROY_BLOCK,Direction.DOWN,world.getTopY(),-1);
         if (using && bot.isUsingItem() && !BotJob.busy(bot)) bot.getInputController().stopUsingItemRaw();
@@ -128,7 +127,7 @@ final class BotPlan {
     Progress progress() {
         return new Progress(index,steps.size(),index==steps.size()?null:steps.get(index).action,
                 bot.getInventory().selectedSlot+1,Registries.ITEM.getId(bot.getMainHandStack().getItem()).toString(),
-                placed,mined,transferred,dropped);
+                placed+(bridge==null?0:bridge.placed()),mined,transferred,dropped,bridge==null?null:bridge.supply);
     }
 
     boolean tick() {
@@ -142,6 +141,10 @@ final class BotPlan {
             if (job.dropped()!=null) dropped+=job.dropped();
             if (failure!=null) throw new IllegalArgumentException(failure);
             job=null;
+        } else if (bridge!=null) {
+            if (!bridge.tick()) return false;
+            placed+=bridge.placed();
+            bridge=null;
         } else if (build!=null) {
             if (!build.check()) return false;
             build=null;
@@ -165,7 +168,8 @@ final class BotPlan {
                         if (ticks>40) throw new IllegalArgumentException("no-footing");
                         return false;
                     }
-                    build=new Construction(s);
+                    if (s.action.equals("bridge")) bridge=new BridgeCrossing(bot,s.value,yaw,s.count);
+                    else build=new Pillar(s.count);
                     return false;
                 }
                 case "mine","place","interact" -> {
@@ -276,60 +280,23 @@ final class BotPlan {
         return true;
     }
 
-    /** Native BridgeTask.placed counts distance travelled, not blocks. Check the actual gap instead. */
-    private final class Construction {
-        final Direction dir;
+    private final class Pillar {
         final BlockPos start=bot.getBlockPos();
         final List<BlockPos> spaces=new ArrayList<>();
         final int before=placed;
-        final int distance;
-        int walkTicks;
+        final BlockPos landing;
 
-        Construction(Step step) {
-            var context=bot.getTungstenContext();
-            dir=step.action.equals("pillar")?Direction.UP:step.value.equals("look")?facing:Direction.byName(step.value);
-            if (dir==Direction.UP) {
-                distance=step.count;
-                for (int i=0;i<distance;i++) {
-                    var pos=start.up(i);
-                    checkCell(pos);
-                    if (!world.getBlockState(pos).isReplaceable()) throw new IllegalArgumentException("path-blocked");
-                    spaces.add(pos);
-                }
-                checkCell(start.up(distance));
-                checkMaterials();
-                if (!context.startPillar(start.getY()+distance)) throw new IllegalArgumentException("pillar-refused");
-            } else {
-                int i=1;
-                for (;i<=step.count;i++) {
-                    var pos=start.down().offset(dir,i);
-                    checkCell(pos);
-                    if (solid(pos)) {
-                        if (!spaces.isEmpty()) break;
-                    } else {
-                        if (!world.getBlockState(pos).isReplaceable()) throw new IllegalArgumentException("path-blocked");
-                        spaces.add(pos);
-                    }
-                }
-                if (spaces.isEmpty()) throw new IllegalArgumentException("no-gap");
-                if (i>step.count) throw new IllegalArgumentException("no-landing");
-                distance=i;
-                checkMaterials();
-                if (!context.startBridge(dir.asString(),distance)) throw new IllegalArgumentException("bridge-refused");
+        Pillar(int height) {
+            landing=start.up(height);
+            for (int i=0;i<height;i++) {
+                var pos=start.up(i);
+                checkCell(pos);
+                if (!world.getBlockState(pos).isReplaceable()) throw new IllegalArgumentException("path-blocked");
+                spaces.add(pos);
             }
-        }
-
-        // Native tasks select the lowest-ranked scaffold from the hotbar. Avoid
-        // consuming wood or valuables when the last ordinary building block runs out.
-        void checkMaterials() {
-            int available=0;
-            var policy=bot.getTungstenContext().canUseScaffoldHook;
-            for (int i=0;i<9;i++) {
-                var stack=bot.getInventory().getStack(i);
-                if (BlockPlaceHelper.isScaffold(stack) && BlockPlaceHelper.scaffoldRank(stack)<=1
-                        && (policy==null || policy.test(stack))) available+=stack.getCount();
-            }
-            if (available<(bot.isCreative()?1:spaces.size())) throw new IllegalArgumentException("not-enough-items");
+            checkCell(landing);
+            BridgeCrossing.materials(bot,height).check();
+            if (!bot.getTungstenContext().startPillar(landing.getY())) throw new IllegalArgumentException("pillar-refused");
         }
 
         void checkCell(BlockPos pos) {
@@ -346,49 +313,20 @@ final class BotPlan {
             return world.isChunkLoaded(pos) && world.getBlockState(pos).isSideSolidFullSquare(world,pos,Direction.UP);
         }
 
-        boolean active() {
-            var ctx=bot.getTungstenContext();
-            return dir==Direction.UP?ctx.pillarState().active:ctx.bridgeState().active;
-        }
+        boolean active() { return bot.getTungstenContext().pillarState().active; }
 
         boolean owns() {
             var ctx=bot.getTungstenContext();
-            if (ctx.getAltoClefTask()!=null) return false;
-            return dir==Direction.UP?ctx.pillarState().targetY==start.getY()+distance
-                    :ctx.bridgeState().dir==dir && ctx.bridgeState().blocksRequested==distance;
+            return ctx.getAltoClefTask()==null && ctx.pillarState().targetY==landing.getY();
         }
 
         boolean check() {
             placed=before+(int)spaces.stream().filter(this::solid).count();
             if (active()) return false;
-            // BridgeTask can run out of scaffold after the last placement, before
-            // stepping onto the bank. Only walk if the entire path is now solid.
-            var landing=start.offset(dir,distance);
-            if (dir!=Direction.UP && placed-before==spaces.size() && !bot.getBlockPos().equals(landing)
-                    && bot.getInventory().main.subList(0,9).stream().noneMatch(BlockPlaceHelper::isScaffold)) {
-                var to=Vec3d.ofBottomCenter(landing);
-                var input=bot.getInputController();
-                if (walkTicks>0 && !input.isForward()) throw new IllegalArgumentException("interrupted");
-                if (++walkTicks>80 || !CompanionSteps.clear(bot,to)) throw new IllegalArgumentException("bridge-incomplete");
-                input.setLook(CompanionSteps.yaw(to.subtract(bot.getPos())),12);
-                input.setSneak(true);
-                input.setForward(true);
-                return false;
-            }
-            releaseWalk();
             if (placed-before!=spaces.size() || !bot.isOnGround()
-                    || !bot.getBlockPos().equals(landing) || !solid(landing.down())) {
-                throw new IllegalArgumentException(dir==Direction.UP?"pillar-incomplete":"bridge-incomplete");
-            }
+                    || !bot.getBlockPos().equals(landing) || !solid(landing.down()))
+                throw new IllegalArgumentException("pillar-incomplete");
             return true;
-        }
-
-        void releaseWalk() {
-            if (walkTicks>0) {
-                bot.getInputController().setForward(false);
-                bot.getInputController().setSneak(false);
-                walkTicks=0;
-            }
         }
     }
 }

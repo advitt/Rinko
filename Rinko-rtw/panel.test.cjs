@@ -75,7 +75,7 @@ function host() {
         return reply({updates:mock.updates,entries:[
           {id:2,version:'0.2.83-hug.16',channel:'dev',size:5,digest:await digestFor(2)},
           {id:1,version:'0.3.0',channel:'main',size:5,digest:await digestFor(1)},
-          {id:5,version:'0.2.83-hug.15',channel:'dev',size:5,digest:await digestFor(5)},
+          {id:5,version:'0.2.83-hug.16',channel:'dev',size:5,digest:await digestFor(5)},
           {id:4,version:'0.2.83-hug.14',channel:'dev',size:5,digest:await digestFor(4)},
           {id:6,version:'0.2.83-hug.12',channel:'dev',size:5,digest:await digestFor(6)},
           {id:3,version:'invalid/name',channel:'dev',size:5,digest:await digestFor(3)}]});
@@ -124,7 +124,9 @@ function host() {
       if (arg.inbox) return reply({messages: []});
       if (arg.tools?.closeSession) {
         mock.closed=arg.tools.sessionId;
-        return reply({operations:[{tool:'follow_player',operationId:'unreported',state:'cancelled'}]});
+        return reply({operations:[{tool:'follow_player',operationId:'unreported',state:'cancelled'},
+          {tool:'perform_steps',operationId:'bridge',state:'failed',reason:'not-enough-items',
+           progress:{done:1,total:2,placed:0,bridgeStock:{required:49,available:39}}}]});
       }
       if (arg.tools) return reply({tools: [{name:'get_bot_state', enabled:true, description:'State',
         inputSchema: {required:['botId'], properties:{}}}]});
@@ -152,7 +154,7 @@ async function test(page) {
   const files={};
 
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.27').replaceAll('__SETUP_VERSION__','0.2.83-hug.12')],
+    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.28').replaceAll('__SETUP_VERSION__','0.2.83-hug.12')],
 
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
@@ -285,6 +287,7 @@ async function test(page) {
   await click('toggle');
   assert.equal(await page.evaluate(()=>mock.closed===mock.sent[0].sessionId && mock.revoked===mock.closed),true);
   assert.ok((await label('operations')).includes(require('./locales/ru.json').cancelled));
+  assert.match(await label('operations'),/1\/2 · .*49.*39.*10/);
   assert.equal(await page.isChecked('#remember'), true);
   await page.click('#settings summary');
   await page.uncheck('#remember');
@@ -508,7 +511,7 @@ async function test(page) {
     for (const [id,kind,bytes] of [[20,'panel','504b030445'],[21,'windows','4d5a555044'],[22,'linux','504b030455']]) {
       const data=Uint8Array.from(bytes.match(/../g),x=>parseInt(x,16));
       const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
-      mock.updates.push({id,kind,version:'0.2.28',size:data.length,bytes,
+      mock.updates.push({id,kind,version:'0.2.29',size:data.length,bytes,
         digest:'sha256:'+Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('')});
     }
     mock.empty=mock.limited=mock.disconnected=false;
@@ -518,7 +521,7 @@ async function test(page) {
   await page.click('#updates summary');
   await page.click('#check-updates');
   await page.waitForSelector('#import-update:enabled');
-  assert.match(await label('update-badge'),/0\.2\.27 → 0\.2\.28/);
+  assert.match(await label('update-badge'),/0\.2\.28 → 0\.2\.29/);
   assert.equal(await page.evaluate(()=>mock.imports),undefined);
   await page.evaluate(()=>{mock.rejectUpdate=true;});
   await page.click('#save-update');
@@ -531,11 +534,11 @@ async function test(page) {
   await page.evaluate(()=>{mock.noImport=false;});
   await page.click('#import-update');
   await page.waitForSelector('#import-update',{state:'hidden'});
-  assert.match(await label('update-result'),/0\.2\.28/);
+  assert.match(await label('update-result'),/0\.2\.29/);
   assert.equal(await page.evaluate(()=>mock.imports),2);
   await page.click('#save-update');
   await page.waitForSelector('#save-update:enabled');
-  assert.equal(await page.evaluate(()=>mock.download),'Rinko-0.2.28.rtw');
+  assert.equal(await page.evaluate(()=>mock.download),'Rinko-0.2.29.rtw');
   for (const platform of ['windows','linux']) {
     await page.selectOption('#installer-os',platform);
     await page.click('#save-installer');
