@@ -53,6 +53,9 @@ export function taskReply(job: Watch, result: Operation) {
   const placed=result.progress?.placed;
   const pieces:string[]=[];
   if (result.state==='completed') {
+    const n=result.dropped;
+    if (job.name==='bring_item' && typeof n==='number' && Number.isSafeInteger(n) && n>0 && n<=64)
+      return t('jobTossed',{n});
     pieces.push(t(job.bridge ? 'bridgeReady' : job.name==='collect_item' ? 'gathered'
       : job.name==='go_to' ? 'arrived' : 'jobDone'));
   } else {

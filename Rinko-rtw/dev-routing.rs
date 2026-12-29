@@ -6,6 +6,8 @@ pub(super) enum Route {
     Observe,
     Progress { bridge: bool },
     Local(Decision),
+    BringLogs(u8),
+    ClarifyDelivery,
     Bridge,
     Stock,
     Gather,
@@ -152,6 +154,103 @@ fn item(name: &str) -> Option<&str> {
     })
 }
 
+// A delivery already gathers the missing quantity. Splitting it into two
+// operations loses the second action on bridges without queued tasks.
+fn delivery(text: &str) -> Option<Route> {
+    let (left, right) = text.split_once(" и ")?;
+    let left = left
+        .trim_end_matches(',')
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let right = right.split_whitespace().collect::<Vec<_>>();
+    let ["добудь" | "наруби" | "собери" | "накопай", resource @ ..] = left.as_slice()
+    else {
+        return None;
+    };
+    let ["скинь" | "кинь" | "принеси" | "брось", target @ ..] = right.as_slice()
+    else {
+        return None;
+    };
+    let (amount, name) = match resource {
+        [name] | ["еще", name] => (None, *name),
+        [n, name] | ["еще", n, name] => (Some(*n), *name),
+        _ => return None,
+    };
+    let number = match target {
+        ["мне"] => amount,
+        ["мне", n] | [n, "мне"] | [n] if amount.is_none() => Some(*n),
+        _ => return None,
+    };
+    let id = item(name);
+    let logs = matches!(
+        name,
+        "дерево"
+            | "дерева"
+            | "древесину"
+            | "древесины"
+            | "бревно"
+            | "бревна"
+            | "бревен"
+    );
+    if !logs && id.is_none() {
+        return None;
+    }
+    let count = match number {
+        Some("одно" | "один" | "одну") => 1,
+        Some("два" | "две") => 2,
+        Some("три") => 3,
+        Some("четыре") => 4,
+        Some(n) if n.parse::<u8>().is_ok_and(|n| (1..=64).contains(&n)) => n.parse::<u8>().ok()?,
+        _ => return Some(Route::ClarifyDelivery),
+    };
+    if logs {
+        Some(Route::BringLogs(count))
+    } else {
+        Some(Route::Local(command(
+            "bring_item",
+            json!({"item":format!("minecraft:{}",id?),"count":count}),
+        )))
+    }
+}
+
+pub(super) fn bring_logs(state: &Value, count: u8) -> Option<Decision> {
+    // Only use unambiguous, ordinary log IDs. A held tool or food is
+    // never a fallback. Repeated sightings of the same tree count once.
+    let mut logs = std::collections::BTreeSet::new();
+    let inventory = state["inventory"].as_object()?;
+    let held = inventory
+        .iter()
+        .filter(|(_, n)| n.as_u64().unwrap_or(0) > 0)
+        .map(|(id, _)| id.as_str());
+    let visible = state["perception"]["visibleLogsWithin12"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v["block"].as_str());
+    for id in held.chain(visible) {
+        if matches!(
+            id,
+            "minecraft:oak_log"
+                | "minecraft:dark_oak_log"
+                | "minecraft:birch_log"
+                | "minecraft:spruce_log"
+                | "minecraft:jungle_log"
+                | "minecraft:acacia_log"
+                | "minecraft:mangrove_log"
+                | "minecraft:cherry_log"
+        ) {
+            logs.insert(id);
+        }
+    }
+    if logs.len() != 1 {
+        return None;
+    }
+    Some(command(
+        "bring_item",
+        json!({"item":logs.first()?,"count":count}),
+    ))
+}
+
 pub(super) fn route(text: &str) -> Route {
     let normalized = text.trim().to_lowercase().replace('ё', "е");
     // A retry only becomes an order if the current visible conversation
@@ -273,7 +372,19 @@ pub(super) fn route(text: &str) -> Route {
     ) {
         return Route::Stop;
     }
+    if matches!(
+        imperative.trim_end_matches('?'),
+        "давай" | "давай тогда" | "а скинуть мне" | "скинь мне" | "а скинь мне"
+    ) {
+        return Route::ClarifyDelivery;
+    }
     let imperative = imperative.strip_prefix("давай ").unwrap_or(imperative);
+    let order = imperative.strip_prefix("так ").unwrap_or(imperative);
+    if !order.contains('?')
+        && let Some(route) = delivery(order)
+    {
+        return route;
+    }
     let movement = imperative
         .strip_suffix(" пробовать будем")
         .unwrap_or(imperative);

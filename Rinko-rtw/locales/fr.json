@@ -176,6 +176,7 @@
   "arrived": "J’y suis !",
   "gathered": "J’ai tout ce qu’il faut !",
   "jobDone": "C’est fait !",
+  "jobTossed": "Je t’en ai lancé {n}. Ramasse-les !",
   "jobFailed": "Je n’ai pas pu finir.",
   "jobBlocks": "Blocs posés — {n}.",
   "jobTimeout": "Je n’ai pas eu assez de temps.",

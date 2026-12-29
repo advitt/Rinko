@@ -36,6 +36,7 @@ struct State {
     chat_view_declaration: Option<u64>,
     chat_views: Vec<ChatView>,
     inbox: Option<CachedInbox>,
+    lease: Option<SessionLease>,
     // Orbit drops a drawer's ViewState when it is closed. Keep the last
     // checkpoint only in this world's backend, never in another world.
     panel_state: Option<serde_json::Value>,
@@ -52,6 +53,29 @@ struct CachedInbox {
     conversation: String,
     payload: Vec<u8>,
     expires: u64,
+}
+
+// A backgrounded WebView can suspend its JS timers for a minute. Bridge
+// that pause without ever reopening a stopped/replaced Minecraft session.
+struct SessionLease {
+    session: String,
+    player: String,
+    port: u16,
+    next: u64,
+    until: u64,
+}
+
+impl SessionLease {
+    fn new(session: String, player: String, port: u16, now: u64) -> Self {
+        Self {session, player, port, next: now.saturating_add(6000), until: now.saturating_add(75_000)}
+    }
+
+    fn heartbeat(&mut self, now: u64) -> Option<Vec<u8>> {
+        if now < self.next || now >= self.until { return None; }
+        self.next = now.saturating_add(6000);
+        // No prompt or gesture acknowledgements. Only the UI consumes events.
+        Some(serde_json::json!({"player":self.player,"sessionId":self.session}).to_string().into_bytes())
+    }
 }
 
 struct ChatView {
@@ -81,7 +105,8 @@ struct ChatSelection {
 }
 
 struct Probe {
-    query: u64,
+    query: Option<u64>,
+    heartbeat: Option<String>,
     request: u64,
     kind: Kind,
     status: Option<u16>,
@@ -239,8 +264,9 @@ impl exports::rintawa::engine::task_handler::Guest for Bridge {
             return;
         };
         STATE.with_borrow_mut(|state| {
-            let inbox = &mut state.inbox;
-            state.pending.retain_mut(|probe| probe.poll(inbox));
+            let (inbox, lease) = (&mut state.inbox, &mut state.lease);
+            state.pending.retain_mut(|probe| probe.poll(inbox, lease));
+            state.keep_alive();
             state.serve_inbox();
             state.serve_chat_views();
             state.actions.tick();
@@ -275,6 +301,22 @@ impl exports::rintawa::engine::task_handler::Guest for Bridge {
 }
 
 impl State {
+    fn keep_alive(&mut self) {
+        let Some(lease) = self.lease.as_mut() else { return };
+        let Ok(now) = host::monotonic_millis() else { return };
+        if now >= lease.until {
+            self.lease = None;
+            return;
+        }
+        if self.pending.len() >= 7 || self.pending.iter().any(|p| p.heartbeat.is_some()) {
+            return;
+        }
+        if let Some(body) = lease.heartbeat(now) {
+            let (session, port) = (lease.session.clone(), lease.port);
+            let _ = self.send(None, port, Kind::Inbox, "inbox", body, None, Some(session));
+        }
+    }
+
     fn serve_chat_views(&mut self) {
         if self.chat_view_declaration.is_none() {
             self.chat_view_declaration = transport::declare_polled(CHAT_VIEW_POINT).ok();
@@ -428,6 +470,9 @@ impl State {
             return Ok(());
         }
         if check.clear_inbox {
+            if self.lease.as_ref().is_some_and(|l| Some(&l.session) == check.clear_inbox_id.as_ref()) {
+                self.lease = None;
+            }
             if self.inbox.as_ref().is_some_and(|inbox| inbox.session == check.clear_inbox_id) {
                 self.inbox = None;
             }
@@ -463,7 +508,16 @@ impl State {
                 return Err("invalid-request");
             }
             let body=serde_json::to_vec(&open).map_err(|_|"invalid-request")?;
-            return self.send(query,check.port,Kind::Installer,"open-installer",body,None);
+            return self.send(Some(query),check.port,Kind::Installer,"open-installer",body,None,None);
+        }
+        if let (Some(player), Some(session), Ok(now)) = (
+            check.inbox.as_ref(),
+            check.inbox_binding.as_ref().and_then(|b| b.session.as_ref()),
+            host::monotonic_millis(),
+        ) {
+            if !player.is_empty() && player.len() <= 16 && player.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+                self.lease = Some(SessionLease::new(session.clone(), player.clone(), check.port, now));
+            }
         }
         let (kind, path, body) = match (check.chat, check.inbox, check.tools) {
             (Some(chat), None, None) => (Kind::Chat, "chat", chat.to_string().into_bytes()),
@@ -485,11 +539,11 @@ impl State {
             (None, None, None) => (Kind::Status, "status", vec![]),
             _ => return Err("invalid-request"),
         };
-        self.send(query, check.port, kind, path, body, check.inbox_binding)
+        self.send(Some(query), check.port, kind, path, body, check.inbox_binding, None)
     }
 
-    fn send(&mut self, query: u64, port: u16, kind: Kind, path: &str, body: Vec<u8>,
-            inbox_binding: Option<InboxBinding>) -> Result<(), &'static str> {
+    fn send(&mut self, query: Option<u64>, port: u16, kind: Kind, path: &str, body: Vec<u8>,
+            inbox_binding: Option<InboxBinding>, heartbeat: Option<String>) -> Result<(), &'static str> {
         if body.len() > 48 * 1024 {
             return Err("message-too-large");
         }
@@ -523,6 +577,7 @@ impl State {
         .map_err(http_error)?;
         self.pending.push(Probe {
             query,
+            heartbeat,
             request,
             kind,
             status: None,
@@ -534,7 +589,7 @@ impl State {
 }
 
 impl Probe {
-    fn poll(&mut self, cache: &mut Option<CachedInbox>) -> bool {
+    fn poll(&mut self, cache: &mut Option<CachedInbox>, lease: &mut Option<SessionLease>) -> bool {
         let result = match http_request::poll(self.request, MAX_BODY) {
             Ok(http_request::Event::Pending) => return true,
             Ok(http_request::Event::Response(head)) => {
@@ -549,6 +604,11 @@ impl Probe {
             Ok(http_request::Event::Failed(error)) | Err(error) => Err(http_error(error)),
         };
         let _ = http_request::close(self.request);
+        let owner = self.heartbeat.as_ref().or_else(|| self.inbox_binding.as_ref()?.session.as_ref());
+        if self.status == Some(410) && lease.as_ref().is_some_and(|l| Some(&l.session) == owner) {
+            *lease = None;
+        }
+        let Some(query) = self.query else { return false };
         if let Some(binding) = self.inbox_binding.take() {
             *cache = result.as_ref().ok().and_then(|value| {
                 let messages = value["messages"].as_array()?;
@@ -567,7 +627,7 @@ impl Probe {
                 })
             });
         }
-        reply(self.query, result);
+        reply(query, result);
         false
     }
 
@@ -644,6 +704,20 @@ fn http_error(error: http_request::Error) -> &'static str {
         http_request::Error::ResponseTooLarge => "invalid-response",
         _ => "unreachable",
     }
+}
+
+#[test]
+fn idle_webview_keeps_only_the_same_session_and_cannot_consume_messages() {
+    let mut l = SessionLease::new("owner".into(),"Player".into(),8765,100);
+    assert!(l.heartbeat(6099).is_none());
+    for n in 1..=12 {
+        let now=100+6000*n;
+        let v: serde_json::Value=serde_json::from_slice(&l.heartbeat(now).unwrap()).unwrap();
+        assert_eq!(v,serde_json::json!({"player":"Player","sessionId":"owner"}));
+        assert!(l.heartbeat(now+1).is_none());
+    }
+    assert!(l.heartbeat(80_000).is_none());
+    assert!(l.heartbeat(u64::MAX).is_none());
 }
 
 fn reply(query: u64, result: Result<serde_json::Value, &'static str>) {

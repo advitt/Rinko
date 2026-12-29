@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
-const PANEL_VERSION: &str = "0.2.29";
+const PANEL_VERSION: &str = "0.2.30";
 type Result<T> = std::result::Result<T, &'static str>;
 const API: &str = "https://api.github.com/repos/advitt/Rinko/releases";
 const LIMIT: usize = 12 * 1024 * 1024;

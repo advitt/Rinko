@@ -462,6 +462,14 @@ impl Minecraft {
                         }
                     }
                     Route::Local(d) => mc.queue(d),
+                    Route::BringLogs(count) => {
+                        if let Some(d) = routing::bring_logs(&mc.discovered["state"], count) {
+                            mc.queue(d);
+                        } else {
+                            mc.phase = Phase::Final;
+                        }
+                    }
+                    Route::ClarifyDelivery => mc.phase = Phase::Final,
                     Route::Plan if mc.tool_names().len() > 1 => mc.phase = Phase::Decide,
                     Route::Plan => {
                         mc.record(json!({"error":"no-tools-enabled"}));
@@ -1158,6 +1166,21 @@ impl State {
                 "minecraftObservation":view, "minecraftResults":mc.outcomes,
                 "usage":usage
             }));
+        }
+        if matches!(routing::route(request), Route::ClarifyDelivery) {
+            return Some(
+                json!({"usage":"No new action. Ask one short clarifying question in character. For a delivery ask which item and how many. Do not guess, promise an action or repeat an old order."}),
+            );
+        }
+        if let Route::BringLogs(count) = routing::route(request) {
+            let usage = if mc.outcomes.is_empty() {
+                "No new action. Ask which type of logs to bring, in one short question."
+            } else {
+                "One short sentence in character. This single job gathers missing logs and tosses the requested total toward the player. Running means started, not delivered. Only dropped confirms the toss, not pickup. Mention a failure only if reported."
+            };
+            return Some(
+                json!({"usage":usage,"requestedLogs":count,"minecraftResults":mc.outcomes}),
+            );
         }
         if mc.outcomes.is_empty() && matches!(routing::route(request), Route::Gather) {
             return Some(

@@ -176,6 +176,7 @@
   "arrived": "¡Ya llegué!",
   "gathered": "¡Ya tengo lo necesario!",
   "jobDone": "¡Listo!",
+  "jobTossed": "Te lancé {n} unidades. ¡Recógelas!",
   "jobFailed": "No pude terminar.",
   "jobBlocks": "Bloques colocados — {n}.",
   "jobTimeout": "Se me acabó el tiempo.",

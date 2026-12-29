@@ -176,6 +176,7 @@
   "arrived": "I'm here!",
   "gathered": "I've got what we need!",
   "jobDone": "All done!",
+  "jobTossed": "I tossed {n} your way. Grab them!",
   "jobFailed": "I couldn't finish.",
   "jobBlocks": "I placed {n} blocks.",
   "jobTimeout": "I ran out of time.",

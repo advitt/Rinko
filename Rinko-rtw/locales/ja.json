@@ -176,6 +176,7 @@
   "arrived": "着いたよ！",
   "gathered": "必要なものが集まったよ！",
   "jobDone": "できたよ！",
+  "jobTossed": "{n}個投げたよ。拾ってね！",
   "jobFailed": "最後までできなかったよ。",
   "jobBlocks": "置いたブロックは{n}個だよ。",
   "jobTimeout": "時間が足りなかったよ。",

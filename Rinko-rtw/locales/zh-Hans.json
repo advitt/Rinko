@@ -176,6 +176,7 @@
   "arrived": "我到了！",
   "gathered": "东西收集齐了！",
   "jobDone": "搞定了！",
+  "jobTossed": "给你扔了 {n} 个，快捡吧！",
   "jobFailed": "没能做完。",
   "jobBlocks": "放了 {n} 个方块。",
   "jobTimeout": "时间不够了。",

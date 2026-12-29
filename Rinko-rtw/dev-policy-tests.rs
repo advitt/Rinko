@@ -366,6 +366,35 @@ fn retry_history() -> Vec<Value> {
 }
 
 #[test]
+fn minecraft_gathers_and_tosses_the_requested_logs_as_one_task() {
+    let game=json!({"tools":[{"name":"bring_item"},{"name":"collect_item"},{"name":"drop_item"}],
+        "state":{"inventory":{"minecraft:oak_log":1,"minecraft:pumpkin_pie":4},
+          "perception":{"self":{"mainHand":"minecraft:pumpkin_pie"},
+          "visibleLogsWithin12":[{"block":"minecraft:oak_log"},{"block":"minecraft:oak_log"}]}}});
+    for order in ["ну так добудь еще дерева и скинь 4 мне", "Добудь ещё дерева и скинь мне четыре!",
+                  "наруби 4 бревна и принеси мне"] {
+        let (prompts,effects,reads)=minecraft_turn(vec![json!({"role":"user","text":order})],game.clone(),None,
+            json!({"result":{"state":"running","tool":"bring_item"}}));
+        assert_eq!((prompts.len(),effects.len(),reads),(1,1,1));
+        assert_eq!(effects[0]["name"],"bring_item");
+        assert_eq!(effects[0]["arguments"],json!({"item":"minecraft:oak_log","count":4}));
+    }
+    for order in ["а скинуть мне", "давай", "добудь дерева и скинь мне 65",
+                  "добудь дерева и скинь мне", "добудь дерева и скинь мне 4?", "не добудь дерева и скинь мне 4"] {
+        let (_,effects,_)=minecraft_turn(vec![json!({"role":"user","text":order})],game.clone(),None,Value::Null);
+        assert!(effects.is_empty(),"{order}");
+    }
+    for inventory in [json!({"minecraft:birch_log":2}),json!({"minecraft:pumpkin_pie":4})] {
+        let mut current=game.clone();
+        current["state"]["inventory"]=inventory.clone();
+        if inventory["minecraft:birch_log"].is_null() { current["state"]["perception"]=Value::Null; }
+        let (_,effects,_)=minecraft_turn(vec![json!({"role":"user","text":"добудь дерева и скинь мне 4"})],
+            current,None,Value::Null);
+        assert!(effects.is_empty());
+    }
+}
+
+#[test]
 fn minecraft_bridge_retry_goes_by_fresh_stock_and_never_executes_observation_text() {
     let short=ravine_game(json!({"blocksRequired":47,"hotbarBlocks":39,"missing":8}));
     for rows in [retry_history()[..1].to_vec(),retry_history()] {
