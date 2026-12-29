@@ -103,6 +103,13 @@ export function createDevInbox(client: Client, chats: DomainClient) {
         }
         // The user entry is already in Chat. An explicit refusal must not
         // prevent later messages from being appended to that conversation.
+        if ((error instanceof DomainError || error instanceof BridgeError) && error.outcome==='not-started'
+            && error.code==='unavailable') {
+          // A definite refusal is the only case in which we can roll back
+          // the execution checkpoint and try admission on the next poll.
+          await checkpoint({...receipt!,phase:'committed'});
+          throw error;
+        }
         if ((error instanceof DomainError || error instanceof BridgeError) && error.outcome==='not-started')
           return async ():Promise<never>=>{ throw error; };
         throw error;

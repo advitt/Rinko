@@ -309,6 +309,63 @@ fn minecraft_observation_and_negation_skip_planning() {
 }
 
 #[test]
+fn supply_orders_cover_both_roles_and_all_requested_items() {
+    let game=json!({"bindingId":"link","tools":[{"name":"perform_steps"}],
+        "state":{"canReplaceTask":true,"inventory":{"minecraft:stone_axe":1}}});
+    for (text,steps) in [
+        ("надо дерева добыть и кровати печку все такое. давай я деревом займусь а ты все остальное",
+            "collect furnace 1; collect bed 2"),
+        ("так может ты кровати и сделаешь. заодно топор и кирку мне",
+            "collect stone_axe 1; give stone_axe 1; collect stone_pickaxe 1; give stone_pickaxe 1; collect bed 2"),
+        ("сделай одну кровать", "collect bed 1"),
+        ("скрафти две кровати", "collect bed 2"),
+        ("сделай мне топор и кирку", "collect stone_axe 1; give stone_axe 1; collect stone_pickaxe 1; give stone_pickaxe 1"),
+        ("приготовь печку и кровать", "collect furnace 1; collect bed 1"),
+    ] {
+        let (p,e,r)=minecraft_turn(vec![json!({"role":"user","text":text})],game.clone(),None,
+            json!({"result":{"state":"running","progress":{"done":0}}}));
+        assert_eq!((p.len(),e.len(),r),(1,1,1),"{text}");
+        assert_eq!(e[0]["arguments"]["steps"],steps);
+        assert!(p[0].to_string().contains(steps));
+    }
+}
+
+#[test]
+fn bed_answers_only_report_current_stock_even_during_another_job() {
+    for (inventory,expected) in [
+        (Value::Null,"не могу проверить"),(json!({}),"ни одной"),
+        (json!({"minecraft:bedrock":2,"minecraft:red_bed":1}),"одна кровать"),
+        (json!({"minecraft:blue_bed":1,"minecraft:white_bed":1}),"Обе кровати"),
+    ] {
+        let game=json!({"bindingId":"link","tools":[{"name":"perform_steps"}],
+            "state":{"activeTask":{"state":"running","tool":"collect_item"},"inventory":inventory}});
+        for text in ["у тебя кровати уже?", "ты сделала кровати?", "Кровати готовы?"] {
+            let (p,e,r,reply)=simulate_minecraft(vec![json!({"role":"user","text":text})],
+                game.clone(),None,Value::Null,"Одна готова, вторая на подходе. Шерсти не хватило.");
+            assert_eq!((p.len(),e.len(),r),(1,0,1));
+            assert!(p[0].to_string().contains("bedsInInventory"));
+            assert!(reply.contains(expected) && !reply.contains("Шерсти"),"{reply}");
+        }
+    }
+}
+
+#[test]
+fn naming_a_nearby_animal_requests_the_bots_view() {
+    let game=json!({"bindingId":"link","state":{"perception":{"lookingAt":"minecraft:grass_block",
+        "nearbyVisible":["minecraft:player","minecraft:donkey"]}}});
+    for msg in ["этот как его","осёл во"] {
+        let (p,e,r,reply)=simulate_minecraft(vec![json!({"role":"user","text":msg})],game.clone(),None,Value::Null,"Это холм.");
+        assert_eq!((p.len(),e.len(),r),(1,0,1));
+        assert!(p[0].to_string().contains("minecraft:donkey"));
+        if msg.contains("как") {assert!(reply.contains("ослика"));}
+    }
+    let mut mixed=game;
+    mixed["state"]["perception"]["nearbyVisible"]=json!(["minecraft:donkey","minecraft:sheep"]);
+    let (_,e,_,reply)=simulate_minecraft(vec![json!({"role":"user","text":"этот как его"})],mixed,None,Value::Null,"Это холм.");
+    assert!(e.is_empty() && reply.contains("про кого"));
+}
+
+#[test]
 fn minecraft_slot_revalidates_and_generates_one_character_reply_even_on_error() {
     let request=json!({"role":"user","text":"Выбери пятый слот!"});
     let game=json!({"bindingId":"private-link","tools":[{"name":"perform_steps","inputSchema":{"required":["steps"]}}]});

@@ -251,6 +251,151 @@ pub(super) fn bring_logs(state: &Value, count: u8) -> Option<Decision> {
     ))
 }
 
+// Match a complete request, including who takes which part. Anything outside
+// this small grammar (material, other actions, conditions) needs the planner.
+fn supplies(words: &[&str]) -> Option<Decision> {
+    let words = words.strip_prefix(&["ну"]).unwrap_or(words);
+    let words = words.strip_prefix(&["давай"]).unwrap_or(words);
+    let words = words.strip_prefix(&["так"]).unwrap_or(words);
+    let (list, shared) = match words {
+        [
+            "надо" | "нужно",
+            "дерева" | "дерево",
+            "добыть",
+            "и",
+            rest @ ..,
+        ] => {
+            let (list, assignment) = rest.split_at(rest.iter().position(|w| *w == "я")?);
+            let who = assignment.strip_suffix(&["а", "ты", "все", "остальное"])?;
+            if !matches!(
+                who,
+                ["я", "деревом", "займусь"] | ["я", "займусь", "деревом"]
+            ) {
+                return None;
+            }
+            let list = list.strip_suffix(&["давай"]).unwrap_or(list);
+            (list.strip_suffix(&["все", "такое"]).unwrap_or(list), true)
+        }
+        ["сделай" | "скрафти" | "приготовь", rest @ ..] => (rest, false),
+        ["может", "ты", rest @ ..] if rest.contains(&"сделаешь") => (rest, false),
+        _ => return None,
+    };
+    let mut items = list;
+    let mut bed = None;
+    let mut furnace = false;
+    let mut tools = false;
+    while !items.is_empty() {
+        match items {
+            ["кровать", rest @ ..] | ["одну" | "1", "кровать", rest @ ..] if bed.is_none() =>
+            {
+                bed = Some("collect bed 1");
+                items = rest;
+            }
+            ["кровати", rest @ ..] | ["две" | "2", "кровати", rest @ ..] if bed.is_none() =>
+            {
+                bed = Some("collect bed 2");
+                items = rest;
+            }
+            ["печку" | "печь", rest @ ..] if !furnace => {
+                furnace = true;
+                items = rest;
+            }
+            ["топор", "и", "кирку", "мне", rest @ ..]
+            | ["мне", "топор", "и", "кирку", rest @ ..]
+            | ["кирку", "и", "топор", "мне", rest @ ..]
+            | ["мне", "кирку", "и", "топор", rest @ ..]
+                if !shared && !tools =>
+            {
+                tools = true;
+                items = rest;
+            }
+            _ => return None,
+        }
+        if !shared {
+            items = match items {
+                ["и", "сделаешь", rest @ ..] | ["сделаешь", rest @ ..] => rest,
+                rest => rest,
+            };
+        }
+        if let ["и" | "заодно" | "а", rest @ ..] = items {
+            if rest.is_empty() {
+                return None;
+            }
+            items = rest;
+        }
+    }
+    // Finish the tools before a potentially long search for wool. "give"
+    // transfers an existing item, so first ensure the inventory total.
+    let mut steps = Vec::new();
+    if tools {
+        steps.extend([
+            "collect stone_axe 1",
+            "give stone_axe 1",
+            "collect stone_pickaxe 1",
+            "give stone_pickaxe 1",
+        ]);
+    }
+    if furnace {
+        steps.push("collect furnace 1");
+    }
+    if let Some(bed) = bed {
+        steps.push(bed);
+    }
+    if steps.is_empty() {
+        return None;
+    }
+    Some(command("perform_steps", json!({"steps":steps.join("; ")})))
+}
+
+pub(super) fn bed_question(text: &str) -> bool {
+    let text = text.to_lowercase().replace('ё', "е");
+    let words: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut bed = false;
+    let mut question = text.contains('?');
+    for word in words {
+        match word {
+            "кровать" | "кровати" | "кроватей" | "кроватка" | "кроватки" => {
+                bed = true
+            }
+            "есть" | "готовы" | "готова" | "сколько" | "сделала" | "сделал" | "скрафтила"
+            | "скрафтил" | "нашла" | "нашел" | "тебя" | "инвентаре" | "рюкзаке" => {
+                question = true
+            }
+            "а" | "ну" | "и" | "у" | "ты" | "там" | "в" | "уже" | "то" | "ли" | "сейчас"
+            | "еще" => (),
+            _ => return false,
+        }
+    }
+    bed && question
+}
+
+pub(super) fn naming_hint(text: &str) -> bool {
+    let text = text.trim_end_matches(|c: char| !c.is_alphanumeric());
+    ["как его", "как ее", "как её"]
+        .iter()
+        .any(|s| text.ends_with(s))
+}
+
+pub(super) fn identifying(text: &str) -> bool {
+    let text = text.to_lowercase().replace('ё', "е");
+    naming_hint(&text)
+        || [
+            "что это",
+            "кто это",
+            "кто там",
+            "это кто",
+            "вон тот",
+            "вон та",
+            "вот этот",
+            "вот эта",
+        ]
+        .iter()
+        .any(|p| text.contains(p))
+}
+
 pub(super) fn route(text: &str) -> Route {
     let normalized = text.trim().to_lowercase().replace('ё', "е");
     // A retry only becomes an order if the current visible conversation
@@ -442,6 +587,9 @@ pub(super) fn route(text: &str) -> Route {
             .any(|k| words.iter().any(|w| w.starts_with(k)))
     };
     let has = |keys: &str| keys.split_ascii_whitespace().any(|k| words.contains(&k));
+    if bed_question(&normalized) {
+        return Route::Observe;
+    }
     if matches!(
         words.as_slice(),
         ["как", "дела"] | ["как", "ты"] | ["давай", "поговорим"] | ["how", "are", "you"]
@@ -497,7 +645,7 @@ pub(super) fn route(text: &str) -> Route {
             останов подожд гуля погуля продолж почин подним спуст копа найди полож перейд перебер \
             забер перепра сходи наруб пророй пролож пробуй попробуй",
     ) || has(
-        "иди идем идите вперед пошли давай сюда стой жди стоп дай взять съешь ешь пошел пошла \
+        "иди идем идите вперед пошли давай сюда стой жди стоп дай взять съешь ешь пошел пошла приготовь \
             следом вниз вверх спрыгни спустись уйди сходить копай повтори смотри вернись сменить смени \
             перестань сначала затем после начни переставь отнеси перенеси switch go goto walk run come \
             stop wait follow wander build make craft give drop use select equip take bring throw \
@@ -517,18 +665,27 @@ pub(super) fn route(text: &str) -> Route {
             .any(|ch| ch.is_alphabetic() && !ch.is_ascii() && !('а'..='я').contains(&ch))
     });
     if !read_only && action {
+        if normalized
+            .chars()
+            .all(|c| c.is_alphanumeric() || c.is_whitespace() || ",.!".contains(c))
+            && let Some(decision) = supplies(&words)
+        {
+            return Route::Local(decision);
+        }
         return Route::Plan;
     }
     if read_only
+        || identifying(&normalized)
         || starts(
             "вид смотр вокруг здесь рядом перед сейчас держ рук мост обрыв слот инвентар рюкза предмет \
             блок здоров голод биом погод дожд снег врем координат стоиш стоим делаеш выгля надел одет \
-            произош наход дерев бревн дуб берез вишн",
+            произош наход дерев бревн дуб берез вишн ослик лошад овц коров свин куриц крипер зомб \
+            кроват печк кирк топор шерст",
         )
         || has(
             "где сколько есть хватит хватает надо передо хп видно делаем наличии можешь нашла нашел \
             enough have получилось тут это see where around inventory nearby weather holding wearing \
-            health time tree hunger hand location bridge slot",
+            health time tree hunger hand location bridge slot осел осла ослы моб мобы donkey horse sheep",
         )
     {
         Route::Observe
@@ -577,6 +734,11 @@ mod tests {
         }
         for text in [
             "слот 10",
+            "не делай кровати",
+            "сделай кровати?",
+            "сделай кровати и отдай мне топор если получится",
+            "сделай кровати заодно железные топор и кирку мне",
+            "сделай 3 кровати",
             "дай мне 0 земли",
             "добудь 65 земли",
             "equip minecraft:dirt;use",

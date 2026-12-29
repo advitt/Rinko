@@ -45,7 +45,8 @@ const friendly: Record<string, Label> = {
 function report(source: string, error: Label) {
   if (error) errors.set(source, error);
   else errors.delete(source);
-  put(errorsView, () => [...new Set([...errors.values()].map(resolve))].join('\n'));
+  put(errorsView, () => [...new Set([...errors.values()].flatMap(label=>resolve(label).split('\n'))
+    .map(line=>line==='unavailable' ? t('serviceUnavailable') : line))].join('\n'));
   errorsView.hidden = errors.size === 0;
 }
 

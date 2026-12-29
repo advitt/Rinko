@@ -66,6 +66,7 @@ struct Job {
     id: String,
     tool: String,
     bridge: bool,
+    supplies: Vec<&'static str>,
     accepted: bool,
     awaiting_status: bool,
     notify: bool,
@@ -80,10 +81,32 @@ impl Job {
                     .filter_map(|s| s.split_whitespace().next())
                     .any(|op| op.eq_ignore_ascii_case("bridge"))
             });
+        // Retain step positions for partial failures, but only expose known
+        // recipe labels to the panel. Never forward raw command strings.
+        let supplies = args["steps"]
+            .as_str()
+            .filter(|s| tool == "perform_steps" && !bridge && s.len() <= 512)
+            .and_then(|s| {
+                s.split(';')
+                    .map(
+                        |step| match step.split_whitespace().collect::<Vec<_>>().as_slice() {
+                            ["collect", "bed", "1"] => Some("bed"),
+                            ["collect", "bed", "2"] => Some("beds"),
+                            ["collect", "furnace", "1"] => Some("furnace"),
+                            ["collect", "stone_axe" | "stone_pickaxe", "1"] => Some("tool"),
+                            ["give", "stone_axe", "1"] => Some("axe"),
+                            ["give", "stone_pickaxe", "1"] => Some("pickaxe"),
+                            _ => None,
+                        },
+                    )
+                    .collect::<Option<Vec<_>>>()
+            })
+            .unwrap_or_default();
         Self {
             id: id.into(),
             tool: tool.into(),
             bridge,
+            supplies,
             accepted: false,
             awaiting_status: false,
             notify: false,
@@ -167,7 +190,7 @@ impl Actions {
             .operations
             .iter()
             .filter(|j| j.notify)
-            .map(|j| json!({"operationId":j.id,"name":j.tool,"bridge":j.bridge}))
+            .map(|j| json!({"operationId":j.id,"name":j.tool,"bridge":j.bridge,"supplies":j.supplies}))
             .collect();
         json!({"lastAction":self.last,"watch":watch})
     }
@@ -534,6 +557,24 @@ fn respond(query: u64, result: Result<Value, &'static str>) {
         Err(code) => json!({"ok": false, "error": {"code": code}}),
     };
     let _ = transport::reply_query(query, Some(reply.to_string().as_bytes()));
+}
+
+#[cfg(test)]
+#[test]
+fn progress_labels_match_only_complete_known_recipes() {
+    let plan = |steps: &str| Job::new("id", "perform_steps", &json!({"steps":steps})).supplies;
+    assert_eq!(
+        plan("collect furnace 1; collect bed 2"),
+        ["furnace", "beds"]
+    );
+    assert_eq!(
+        plan(
+            "collect stone_axe 1; give stone_axe 1; collect stone_pickaxe 1; give stone_pickaxe 1; collect bed 2"
+        ),
+        ["tool", "axe", "tool", "pickaxe", "beds"]
+    );
+    assert!(plan("collect bed 2; drop red_bed 1").is_empty());
+    assert!(plan("collect bed 2; arbitrary text").is_empty());
 }
 
 #[cfg(test)]

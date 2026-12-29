@@ -226,6 +226,7 @@ async function checkDelivery(base,tick) {
   const queue=[],sent=[],acks=[],errors=[];
   let saving,resume;
   let hold,releaseFirst,refuse,exhausted;
+  let configUnavailable=false,offline=false,refuseOnce=false,appends=0;
   const client={...base,
     getState:async()=>state,
     setState:async next=>{
@@ -248,11 +249,14 @@ async function checkDelivery(base,tick) {
       }
       if(a.clear_inbox) return reply({cleared:true});
       if(a.inbox) {
+        if(offline) throw Error('unavailable');
         if(stale) return reply({error:'stale-session'});
         const head=a.inbox_binding.head;
         if(head) {
           assert.equal(state.inboxHead,head);
-          assert.equal(state.receipt,undefined);
+          // ACKs for the previous event may repeat while the next message
+          // has a saved receipt. Never ACK the pending event itself.
+          if(state.receipt) assert.notEqual(JSON.parse(state.receipt).event,head);
           acks.push(head);
           if(queue[0]?.id===head) queue.shift();
           if(failAck) {failAck=false; throw Error('lost ACK response')}
@@ -264,9 +268,15 @@ async function checkDelivery(base,tick) {
         case 'get-roles': return ok({playerId:'alex'});
         case 'get-actors': return ok({items:[{actorId:'alex',name:'Alex'}]});
         case 'allocate': return ok(allocated=[id(),id()]);
-        case 'begin-attributed-append': return ok({status:'pending',operation,itemIds:allocated});
-        case 'get-execution': return ok({profileId:id(),inputSchema:'test',config:{}});
+        case 'begin-attributed-append': appends++; return ok({status:'pending',operation,itemIds:allocated});
+        case 'get-execution':
+          if(configUnavailable) {configUnavailable=false; throw Error('unavailable');}
+          return ok({profileId:id(),inputSchema:'test',config:{}});
         case 'begin':
+          if(refuseOnce) {
+            refuseOnce=false;
+            return reply({ok:false,error:{code:'unavailable',outcome:'not-started'}});
+          }
           if (refuse) {
             refuse=false;
             return reply({ok:false,error:{code:'provider-cooldown',outcome:'not-started'}});
@@ -287,7 +297,7 @@ async function checkDelivery(base,tick) {
           ? {status:'committed',itemIds:allocated} : {status:'completed',progress:[],next:null,result:null,error:null});
         case 'release': return ok({});
         case 'get-message': return ok({expression:{emotion:'fear',intensity:.5}});
-        case 'page': pages++; return ok({items:entries});
+        case 'page': if(offline) throw Error('unavailable'); pages++; return ok({items:entries});
         default: throw Error(a.method);
       }
     }
@@ -369,6 +379,29 @@ async function checkDelivery(base,tick) {
     assert.deepEqual(p.speech,{id:entries[0].messageId,index,count:parts.length,length:text.length});
     assert.equal(p.cue?.emotion,index===0?'fear':undefined);
   }
+  entries=[];
+  const savedAppends=appends;
+  configUnavailable=true;
+  refuseOnce=true;
+  queue.push({id:id(),text:'сделай кровати'});
+  for(let i=0;i<2;i++) {
+    await tick();
+    assert.equal(JSON.parse(state.receipt).phase,'committed');
+    assert.equal(sync.blocked,false,JSON.stringify([i,errors.at(-1)]));
+    assert.equal(executions,6);
+  }
+  await tick();
+  assert.equal(executions,7);
+  assert.equal(queue.length,0);
+  assert.equal(appends,savedAppends+1);
+  assert.equal(state.receipt,undefined);
+  offline=true;
+  const past=errors.length;
+  await tick();
+  assert.equal(errors.length,past);
+  await tick();
+  assert.ok(['en','ru'].some(lang=>errors.at(-1)===require('./locales/'+lang+'.json').serviceUnavailable));
+  offline=false;
   const before=pages;
   stale=true;
   await tick();

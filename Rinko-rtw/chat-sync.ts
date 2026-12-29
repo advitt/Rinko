@@ -46,6 +46,8 @@ export async function createChatSync(client: Client, reportError: (error: string
     binding: Binding; character: string; abort: AbortController; echoes: Map<string, string>;
     react?: ReturnType<typeof makeReactions>;
     pendingAck?: string;
+    unavailablePolls?: number;
+    receiptRetries?: number;
     observers: Set<Promise<void>>;
     results: Map<string,TaskReply>;
     timer?: ReturnType<typeof setTimeout>; work?: Promise<void>;
@@ -299,6 +301,7 @@ export async function createChatSync(client: Client, reportError: (error: string
           }, binding.actorId);
           notice='';
           await save({ ...binding, inboxHead: prompt.id, receipt: undefined });
+          current.receiptRetries=0;
           binding.inboxHead = prompt.id;
           binding.receipt = undefined;
           watch(current,observe(),prompt);
@@ -315,6 +318,7 @@ export async function createChatSync(client: Client, reportError: (error: string
             const observe = await receive(binding.conversation,{id:receipt.event,text:''},current.abort.signal,receipt,
               async next=>{await save({...binding,receipt:next});binding.receipt=next;},binding.actorId);
             await save({...binding,receipt:undefined});
+            current.receiptRetries=0;
             binding.receipt=undefined;
             watch(current,observe());
           } else {
@@ -330,8 +334,18 @@ export async function createChatSync(client: Client, reportError: (error: string
     } catch (error) {
       if (lost(current,error)) return;
       if (binding.receipt && !current.abort.signal.aborted) {
-        blocked=true;
-        notice=isMissingProvider(error)?t('primaryProvider'):message(error)+' '+t('checkResult');
+        const receipt=binding.receipt;
+        // On resume, append only reads the existing message and committed
+        // has not started inference. Never repeat an uncertain admission.
+        const recoverable=receipt.phase==='append' || receipt.phase==='committed'
+          || !!receipt.operation || !!receipt.admission;
+        if (recoverable && unavailable(error) && (current.receiptRetries??0)<3) {
+          current.receiptRetries=(current.receiptRetries??0)+1;
+          errors.push(message(error));
+        } else {
+          blocked=true;
+          notice=isMissingProvider(error)?t('primaryProvider'):message(error)+' '+t('checkResult');
+        }
       } else errors.push(message(error));
     }
     finally { clearInterval(keepAlive); }
@@ -391,8 +405,11 @@ export async function createChatSync(client: Client, reportError: (error: string
       errors.push(message(error));
     }
     if (session === current && !current.abort.signal.aborted) {
-      reportError([notice,...errors].filter(Boolean).join('\n'));
-      currentSchedule(current,backlog?0:350);
+      const failures=current.unavailablePolls=errors.includes(t('serviceUnavailable'))
+        ? (current.unavailablePolls??0)+1 : 0;
+      const visible=errors.filter(s=>s!==t('serviceUnavailable') || failures>1);
+      reportError([...new Set([notice,...visible].filter(Boolean))].join('\n'));
+      currentSchedule(current,failures?Math.min(2000,350*failures):backlog?0:350);
     }
   }
 
@@ -519,7 +536,12 @@ function isMissingProvider(error: unknown) {
   return error instanceof Error && error.message === 'primary-provider-required';
 }
 
+function unavailable(error:unknown) {
+  return error instanceof Error && error.message==='unavailable';
+}
+
 function message(error: unknown) {
+  if (unavailable(error)) return t('serviceUnavailable');
   if (isMissingProvider(error)) return t('primaryProvider');
   if (error instanceof Error && error.message==='output-token-limit') return t('outputTokenLimit');
   if (error instanceof Error && ['provider-cooldown','http-status-429'].includes(error.message)) return t('providerBusy');

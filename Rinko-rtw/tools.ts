@@ -10,11 +10,12 @@ type Tool = {
   inputSchema: { required: string[]; properties: Record<string, unknown> };
 };
 type Operation = { operationId: string; state: keyof typeof states; tool?:string; botId?:string; reason?: string; transferred?: number; dropped?: number;
+  resource?: {item:string; target:number; current:number};
   progress?: { done:number; total:number; placed:number; transferred:number; dropped:number;
     bridgeStock?: {required:number;available:number} } };
 type Action = { name: string; operationId?: string; response?: { result?: unknown; error?: string }; error?: string };
 type Target = ChatLink & { botId: string; sessionId: string };
-type Watch = {operationId:string; name:string; bridge:boolean};
+type Watch = {operationId:string; name:string; bridge:boolean; supplies?:string[]};
 type Session = { target: Target; approval: object; last: string; watch:Map<string,Watch>; reported:Set<string>;
   update?: Promise<void>; closing?: boolean; timer?: ReturnType<typeof setTimeout> };
 
@@ -52,14 +53,28 @@ export function taskReply(job: Watch, result: Operation) {
       (result.state!=='completed' && result.state!=='failed')) return;
   const placed=result.progress?.placed;
   const pieces:string[]=[];
+  const p=result.progress;
+  if (job.name==='perform_steps' && !job.bridge && job.supplies?.length && p &&
+      p.total===job.supplies.length && Number.isInteger(p.done) && p.done>0 && p.done<=p.total) {
+    const finished=job.supplies.slice(0,p.done);
+    if (p.transferred===2 && finished.includes('axe') && finished.includes('pickaxe'))
+      pieces.push(t('toolsDelivered'));
+    if (finished.includes('furnace')) pieces.push(t('furnaceReady'));
+    if (finished.includes('bed')) pieces.push(t('bedReady'));
+    if (finished.includes('beds')) pieces.push(t('bedsReady'));
+  }
   if (result.state==='completed') {
+    const resource=result.resource;
+    if (job.name==='collect_item' && resource?.item==='minecraft:cobblestone' &&
+        Number.isSafeInteger(resource.current) && resource.current>=resource.target && resource.target>0)
+      return t('cobbleReady',{n:resource.current});
     const n=result.dropped;
     if (job.name==='bring_item' && typeof n==='number' && Number.isSafeInteger(n) && n>0 && n<=64)
       return t('jobTossed',{n});
-    pieces.push(t(job.bridge ? 'bridgeReady' : job.name==='collect_item' ? 'gathered'
+    if (!pieces.length) pieces.push(t(job.bridge ? 'bridgeReady' : job.name==='collect_item' ? 'gathered'
       : job.name==='go_to' ? 'arrived' : 'jobDone'));
   } else {
-    pieces.push(t('jobFailed'));
+    pieces.push(job.supplies?.[p?.done??-1]?.startsWith('bed') ? t('bedFailed') : t('jobFailed'));
     const reason=result.reason;
     if (reason==='timeout') pieces.push(t('jobTimeout'));
     else if (reason && Object.hasOwn(errors,reason)) pieces.push(resolve(errors[reason]));
