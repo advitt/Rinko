@@ -1,0 +1,308 @@
+//! Classify only the current player turn. No effects, tool grants or model calls here.
+use super::{Decision, Value, json};
+
+pub(super) enum Route {
+    Chat,
+    Observe,
+    Local(Decision),
+    Plan,
+}
+
+fn command(tool: &str, arguments: Value) -> Decision {
+    Decision {
+        tool: tool.into(),
+        arguments: arguments.to_string(),
+    }
+}
+
+fn slot(word: &str) -> Option<u8> {
+    Some(match word {
+        "1" | "первый" | "первую" | "first" => 1,
+        "2" | "второй" | "вторую" | "second" => 2,
+        "3" | "третий" | "третью" | "third" => 3,
+        "4" | "четвертый" | "четвертую" | "fourth" => 4,
+        "5" | "пятый" | "пятую" | "fifth" => 5,
+        "6" | "шестой" | "шестую" | "sixth" => 6,
+        "7" | "седьмой" | "седьмую" | "seventh" => 7,
+        "8" | "восьмой" | "восьмую" | "eighth" => 8,
+        "9" | "девятый" | "девятую" | "ninth" => 9,
+        _ => return None,
+    })
+}
+
+// Only whole, unambiguous commands qualify. Do not strip quotes, conditional
+// clauses, question marks, negation or the rest of a multi-step request.
+fn direct(text: &str) -> Option<Decision> {
+    let text = text.trim_end_matches(['!', '.']).trim();
+    let text = text
+        .strip_prefix("пожалуйста, ")
+        .or_else(|| text.strip_prefix("please "))
+        .unwrap_or(text);
+    let text = text.strip_suffix(", пожалуйста").unwrap_or(text);
+    let mode = match text {
+        "иди за мной" | "за мной" | "следуй за мной" | "иди следом" | "follow me" => {
+            "follow"
+        }
+        "иди рядом" | "иди рядом со мной" | "walk beside me" => "side",
+        "пошли вместе" | "идем вместе" | "пойдем вместе" | "walk with me" => {
+            "companion"
+        }
+        "жди здесь" | "подожди здесь" | "стой здесь" | "останься здесь" | "wait here" => {
+            "wait"
+        }
+        "погуляй" | "погуляй здесь" | "wander" => "wander",
+        "используй предмет в руке" | "use held item" => {
+            return Some(command("perform_steps", json!({"steps":"use"})));
+        }
+        "перестань идти за мной"
+        | "не иди за мной"
+        | "не следуй за мной"
+        | "stop following"
+        | "stop following me" => return Some(command("stop_following", json!({}))),
+        _ => "",
+    };
+    if !mode.is_empty() {
+        return Some(command("follow_player", json!({"mode": mode})));
+    }
+    let words: Vec<_> = text.split_whitespace().collect();
+    let rest = match words.as_slice() {
+        [
+            "переключись" | "переключи" | "смени" | "switch",
+            "на" | "to",
+            rest @ ..,
+        ]
+        | [
+            "выбери" | "переключи" | "включи" | "select" | "switch",
+            rest @ ..,
+        ] => rest,
+        _ => words.as_slice(),
+    };
+    if let ["слот" | "slot", n] | [n, "слот" | "slot"] | ["слот", "номер" | "на", n] = rest
+    {
+        let n = slot(n)?;
+        return Some(command(
+            "perform_steps",
+            json!({"steps":format!("slot {n}")}),
+        ));
+    }
+    // Only exact item names or IDs. No extraction from clauses or free-form chat.
+    if let Some(name) = text
+        .strip_prefix("возьми в руку ")
+        .or_else(|| text.strip_prefix("возьми в руки "))
+        .or_else(|| text.strip_prefix("держи в руке "))
+        .or_else(|| text.strip_prefix("equip "))
+    {
+        let id = item(name)?;
+        return Some(command(
+            "perform_steps",
+            json!({"steps":format!("equip {id}")}),
+        ));
+    }
+    // Only an explicit quantity qualifies for automated delivery or collection.
+    let (tool, n, name) = match words.as_slice() {
+        ["дай" | "отдай" | "give", "мне" | "me", n, name] => ("give_item", n, name),
+        ["принеси" | "bring", "мне" | "me", n, name] => ("bring_item", n, name),
+        ["принеси" | "bring", n, name] => ("bring_item", n, name),
+        ["добудь" | "collect", n, name] => ("collect_item", n, name),
+        _ => return None,
+    };
+    let count = n.parse::<u8>().ok().filter(|n| (1..=64).contains(n))?;
+    Some(command(
+        tool,
+        json!({"item":format!("minecraft:{}",item(name)?),"count":count}),
+    ))
+}
+
+fn item(name: &str) -> Option<&str> {
+    Some(match name {
+        "землю" | "земли" | "dirt" => "dirt",
+        "булыжник" | "булыжника" | "булыжников" | "cobblestone" => {
+            "cobblestone"
+        }
+        "камень" | "камня" | "камней" | "stone" => "stone",
+        "факел" | "факела" | "факелов" | "torch" => "torch",
+        "каменный меч" | "stone_sword" => "stone_sword",
+        "каменную кирку" | "stone_pickaxe" => "stone_pickaxe",
+        "хлеб" | "хлеба" | "bread" => "bread",
+        id if id.starts_with("minecraft:")
+            && id.len() > 10
+            && id[10..]
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') =>
+        {
+            &id[10..]
+        }
+        _ => return None,
+    })
+}
+
+pub(super) fn route(text: &str) -> Route {
+    let normalized = text.trim().to_lowercase().replace('ё', "е");
+    if let Some(d) = direct(&normalized) {
+        return Route::Local(d);
+    }
+    let words: Vec<_> = normalized
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let starts = |keys: &str| {
+        keys.split_ascii_whitespace()
+            .any(|k| words.iter().any(|w| w.starts_with(k)))
+    };
+    let has = |keys: &str| keys.split_ascii_whitespace().any(|k| words.contains(&k));
+    if matches!(
+        words.as_slice(),
+        ["как", "дела"] | ["как", "ты"] | ["давай", "поговорим"] | ["how", "are", "you"]
+    ) {
+        return Route::Chat;
+    }
+    let read_only = normalized.starts_with(['«', '"', '“', '\'', '/'])
+        || (normalized.ends_with('?')
+            && starts("построил взял выбрал сделал добыл принесл поставил переключил нашел нашла"))
+        || [
+            "не ",
+            "как ",
+            "почему ",
+            "зачем ",
+            "ты уже ",
+            "когда ты ",
+            "что значит ",
+            "расскажи ",
+            "объясни ",
+            "я вижу ",
+            "я постро",
+            "если бы ",
+            "do not ",
+            "don't ",
+            "how do ",
+            "how to ",
+            "why did ",
+            "what is ",
+            "explain ",
+        ]
+        .iter()
+        .any(|p| normalized.starts_with(p));
+    // Leave compound, contextual and less common orders to the planner.
+    // This is a routing hint only, never authority to perform an action.
+    let action = starts(
+        "постро строй строить выбра экипир достань подай снес проклад постав сдела возьм принес \
+            добы добуд накопа накопай собер скрафт руби сруби сломай ломай разруш отда переда подари \
+            выброс брось кинь скинь выкин сбрось выбер переключ использ откро закро нажм встан прыг \
+            поверн посмотр подойд подойт отойди отойд отступ пойд пройд идти следуй следова беги догон \
+            останов подожд гуля погуля продолж почин подним спуст копа найди полож перейд перебер \
+            забер перепра сходи наруб пророй пролож пробуй попробуй",
+    ) || has(
+        "иди идем идите вперед пошли давай сюда стой жди стоп дай взять съешь ешь пошел пошла \
+            следом вниз вверх спрыгни спустись уйди сходить копай повтори смотри вернись сменить смени \
+            перестань сначала затем после начни переставь отнеси перенеси switch go goto walk run come \
+            stop wait follow wander build make craft give drop use select equip take bring throw \
+            collect mine dig break place look turn move climb jump find cut get continue again pillar \
+            interact",
+    ) || matches!(
+        words.as_slice(),
+        ["ко", "мне"]
+            | ["за", "мной", ..]
+            | ["через", "обрыв"]
+            | ["через", "реку"]
+            | ["мост"]
+            | ["еще", "раз"]
+            | ["bridge", ..]
+    ) || words.iter().any(|word| {
+        word.chars()
+            .any(|ch| ch.is_alphabetic() && !ch.is_ascii() && !('а'..='я').contains(&ch))
+    });
+    if !read_only && action {
+        return Route::Plan;
+    }
+    if read_only
+        || starts(
+            "вид смотр вокруг здесь рядом перед сейчас держ рук мост обрыв слот инвентар рюкза предмет \
+            блок здоров голод биом погод дожд снег врем координат стоиш стоим делаеш выгля надел одет \
+            произош наход дерев бревн дуб берез вишн",
+        )
+        || has(
+            "где сколько есть хватит хватает надо передо хп видно делаем наличии можешь нашла нашел \
+            enough have получилось тут это see where around inventory nearby weather holding wearing \
+            health time tree hunger hand location bridge slot",
+        )
+    {
+        Route::Observe
+    } else {
+        Route::Chat
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_complete_requests_are_local() {
+        for text in [
+            "выбери пятый слот и иди за мной",
+            "пожалуйста, добудь 3 земли и отдай мне 2",
+            "ну иди тогда строй",
+            "возьми землю и построй мост",
+            "сходи за железом",
+            "можешь выбрать слот 3?",
+            "switch to slot 3 then equip dirt",
+        ] {
+            assert!(matches!(route(text), Route::Plan), "{text}");
+        }
+        for text in [
+            "«иди за мной»",
+            "не бери землю",
+            "как построить мост?",
+            "ты построила мост?",
+            "не выбирай слот 3",
+            "что значит выбери слот 2",
+            "что видишь?",
+            "видишь обрыв?",
+        ] {
+            assert!(matches!(route(text), Route::Observe), "{text}");
+        }
+        for text in [
+            "слот 10",
+            "дай мне 0 земли",
+            "добудь 65 земли",
+            "equip minecraft:dirt;use",
+            "иди за мной?",
+        ] {
+            assert!(!matches!(route(text), Route::Local(_)), "{text}");
+        }
+    }
+
+    #[test]
+    fn localized_commands_map_to_exact_game_arguments() {
+        for (text, tool, args) in [
+            (
+                "Пожалуйста, переключись на четвёртый слот!",
+                "perform_steps",
+                json!({"steps":"slot 4"}),
+            ),
+            (
+                "возьми в руку каменную кирку",
+                "perform_steps",
+                json!({"steps":"equip stone_pickaxe"}),
+            ),
+            (
+                "equip minecraft:iron_sword",
+                "perform_steps",
+                json!({"steps":"equip iron_sword"}),
+            ),
+            (
+                "дай мне 2 земли",
+                "give_item",
+                json!({"item":"minecraft:dirt","count":2}),
+            ),
+            ("иди рядом", "follow_player", json!({"mode":"side"})),
+            ("перестань идти за мной", "stop_following", json!({})),
+        ] {
+            let Route::Local(d) = route(text) else {
+                panic!("{text}")
+            };
+            assert_eq!(d.tool, tool);
+            assert_eq!(d.arguments, args.to_string());
+        }
+    }
+}

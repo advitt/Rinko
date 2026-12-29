@@ -15,6 +15,8 @@ with ZipFile(BytesIO(source)) as archive:
 
 policy = workspace / "crates/narrative-policy/src"
 (policy / "minecraft.rs").write_bytes((root / "dev-policy.rs").read_bytes())
+(policy / "minecraft").mkdir(exist_ok=True)
+(policy / "minecraft/routing.rs").write_bytes((root / "dev-routing.rs").read_bytes())
 entry = policy / "lib.rs"
 text = entry.read_text(encoding="utf-8")
 edits = [
@@ -25,6 +27,12 @@ edits = [
      '        let reaction = input.request.as_object_mut().and_then(|o| o.remove("minecraftReaction")).map(|v| parse(&v)).transpose()?;\n'
      '        if reaction.is_some() && (input.request["trigger"]["kind"] != "continue" || input.request.get("minecraftActor").is_some()) { return Err("invalid-reaction"); }\n'
      "        let minecraft = minecraft::Minecraft::extract(&mut input.request)?;"),
+    ("        let stage = if c.character_expressions {",
+     """        let mut config = input.config;
+        if minecraft.is_some() { config.max_outputs = 1; }
+        let c = &config;
+        let stage = if c.character_expressions {"""),
+    ("            config: input.config,", "            config,"),
     ("            sequence: 0,", "            sequence: 0,\n            minecraft,\n            reaction,"),
     ("        if phase == Phase::Direction\n            && !self.config.allow_unattributed",
      """        if phase == Phase::Direction {
@@ -45,8 +53,8 @@ edits = [
      '            }\n'
      '        }\n'
      '        let planned = match self.stage {'),
-    ("                let messages = prompt::messages(self)?;",
-     "                let messages = self.minecraft_messages(false)?;"),
+    ("        if self.config.preset.is_none() {\n            return 0;",
+     "        if self.minecraft.is_some() || self.config.preset.is_none() {\n            return 0;"),
     ("    fn advance(&mut self, results: &[x::CallResult], stop: bool) -> Result<x::Next, &'static str> {",
      "    fn advance(&mut self, results: &[x::CallResult], stop: bool) -> Result<x::Next, &'static str> {\n"
      "        if matches!(self.stage, Stage::Inference) {\n"
@@ -66,6 +74,27 @@ with (policy / "tests.rs").open("a", encoding="utf-8") as tests:
 # Include observations in the selected actor's own prompt, inside its normal budget check.
 prompt = policy / "prompt.rs"
 text = prompt.read_text(encoding="utf-8")
+anchor = 'fn history(state: &State)'
+assert text.count(anchor) == 1
+text = text.replace(anchor, 'pub(super) ' + anchor)
+anchor = '    let (mut rows, filtered) = history(state)?;'
+assert text.count(anchor) == 1
+text = text.replace(anchor, anchor + '''
+    // Trim only the temporary Minecraft prompt, after visibility filtering.
+    // Keep explicit data rows and the newest turn even when it is long.
+    if state.minecraft.is_some() {
+        let mut chars = 0;
+        let mut keep = 0;
+        let mut total = 0;
+        for row in rows.iter().rev().filter(|r| r.role != "data") {
+            total += 1;
+            chars += row.text.chars().count();
+            if keep == 0 || (keep < 16 && chars <= 8192) { keep += 1; }
+        }
+        if shorten_narrative(&mut rows, total - keep) {
+            state.omit("history", "minecraft-recent-turns");
+        }
+    }''')
 anchor = '        let kind = if is_narrator { "narrator" } else { "actor" };'
 assert text.count(anchor) == 1
 text = text.replace(anchor, '''        if let Some(actor) = state.reaction {
