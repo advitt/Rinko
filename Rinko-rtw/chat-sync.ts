@@ -1,7 +1,7 @@
 import { t } from './i18n';
 import { traits, reaction, type Expression } from './motion';
 import type { Client } from '@rintawa/bridge';
-import { DomainClient } from '@rintawa/domain';
+import { DomainClient, DomainError } from '@rintawa/domain';
 import type { createDevInbox as makeDevInbox, createReactions as makeReactions, Gesture, Prompt, Receipt } from './dev-inbox';
 import { minecraftRequest } from './minecraft-client';
 
@@ -12,7 +12,8 @@ declare const createReactions: typeof makeReactions;
 type Entry = { entryId: string; messageId: string; attribution?: { name: string; actorId?: string } | null; message: { role: string; text: string; revision?:string } };
 type Recent = { conversation: Conversation & {lastEntryId?: string | null}; head: string | null; items?: Entry[]; older?: string | null };
 type Archived = { id:string; name:string; mine:boolean; text:string };
-export type ChatLink = { conversation: string; player: string; port: number; actorId?: string; botId?: string; remember?: boolean; reactions?: boolean; motion?: string; sessionId?: string; serverId?: string; replaceBot?: string; replaceChat?: string };
+export type ChatLink = { conversation: string; player: string; port: number; actorId?: string; actorName?:string; botId?: string; remember?: boolean; reactions?: boolean; motion?: string; sessionId?: string; serverId?: string; replaceBot?: string; replaceChat?: string };
+type TaskReply = {text:string; ids?:string[]; attempts:number};
 type Binding = ChatLink & { gestureAck?:string; cursor: string; inboxHead: string; receipt?: Receipt };
 
 class StaleSession extends Error {
@@ -46,6 +47,7 @@ export async function createChatSync(client: Client, reportError: (error: string
     react?: ReturnType<typeof makeReactions>;
     pendingAck?: string;
     observers: Set<Promise<void>>;
+    results: Map<string,TaskReply>;
     timer?: ReturnType<typeof setTimeout>; work?: Promise<void>;
   } | null = null;
 
@@ -203,6 +205,61 @@ export async function createChatSync(client: Client, reportError: (error: string
     current.observers.add(task);
   }
 
+  function finishTask(sessionId:string, id:string, text:string) {
+    const current=session;
+    if (!RINTAWA_DEV || !current || current.binding.sessionId!==sessionId || current.abort.signal.aborted ||
+        !current.binding.actorId || !current.binding.actorName || current.results.has(id)) return;
+    current.results.set(id,{text,attempts:0});
+  }
+
+  // Append directly as the linked character, then use the ordinary forward
+  // cursor to deliver it to Minecraft. No player turn or inference is started.
+  async function appendResult(current:NonNullable<typeof session>) {
+    const head=current.results.entries().next().value;
+    if (!head) return;
+    const [id,result]=head;
+    const {conversation,actorId,actorName}=current.binding;
+    const signal=current.abort.signal;
+    // Always reuse both allocated IDs, including after an ambiguous reply.
+    // A committed append must never turn into a second chat message.
+    if (++result.attempts>3) {
+      current.results.delete(id);
+      notice=t('deliveryError');
+      return;
+    }
+    if (result.ids) {
+      const [messageId,entryId]=result.ids;
+      try {
+        const saved=await chats.request<{text:string;role:string;attribution?:{actorId:string}}>('get-message',{
+          conversationId:conversation,messageId,entryId,expectedRevision:'0'
+        },signal);
+        current.results.delete(id);
+        if (saved.role!=='assistant' || saved.attribution?.actorId!==actorId || saved.text!==result.text)
+          throw new Error(t('wrongMessage'));
+        return;
+      } catch(error) {
+        if (!(error instanceof DomainError && error.code==='not-found')) throw error;
+      }
+    }
+    const {conversation:basis}=await chats.request<{conversation:{revision:string;lastEntryId:string|null}}>(
+      'recent',{conversationId:conversation},signal);
+    signal.throwIfAborted();
+    result.ids ??= await chats.allocate(2);
+    const [messageId,entryId]=result.ids;
+    signal.throwIfAborted();
+    const op=await chats.begin('begin-attributed-append',{
+      conversationId:conversation,messageId,entryId,expectedConversationRevision:basis.revision,
+      expectedLastEntryId:basis.lastEntryId,text:result.text,attachments:[],
+      attribution:{kind:'actor',actorId,name:actorName,generatedBy:null}
+    });
+    const saved=await chats.wait(op,signal);
+    if (saved.status==='committed') current.results.delete(id);
+    else if (saved.status==='failed' && saved.reason!=='stale-context') {
+      current.results.delete(id);
+      notice=t('chatRejected',{reason:String(saved.reason)});
+    }
+  }
+
   async function poll(current: NonNullable<typeof session>) {
     const binding = current.binding;
     const errors: string[] = [];
@@ -264,6 +321,10 @@ export async function createChatSync(client: Client, reportError: (error: string
             blocked=true;
             notice=t('checkResult');
           }
+        } else if (current.results.size && !current.observers.size && session===current) {
+          // A chat append changes the revision. Let the current character
+          // reply finish first, or its publication would become stale.
+          await appendResult(current);
         }
       }
     } catch (error) {
@@ -336,6 +397,7 @@ export async function createChatSync(client: Client, reportError: (error: string
   }
 
   return {
+    finishTask,
     get reactionsEnabled() { return reactionsEnabled; },
     set reactionsEnabled(value: boolean) { reactionsEnabled = value; },
     get lastPort() { return previous?.port; },
@@ -417,7 +479,8 @@ export async function createChatSync(client: Client, reportError: (error: string
         throw error;
       }
       const current = { binding, character, react: RINTAWA_DEV && link.reactions ? createReactions(client,chats) : undefined,
-        abort: new AbortController(), echoes: new Map<string, string>(), observers:new Set<Promise<void>>() };
+        abort: new AbortController(), echoes: new Map<string, string>(), observers:new Set<Promise<void>>(),
+        results:new Map<string,TaskReply>() };
       if (binding.receipt) current.echoes.set(binding.receipt.messageId,binding.receipt.event);
       session = current;
       currentSchedule(current);

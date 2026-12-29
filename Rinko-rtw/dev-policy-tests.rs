@@ -260,7 +260,9 @@ fn simulate_minecraft(mut rows: Vec<Value>, discovered: Value, plan: Option<Valu
                 (game,effect.clone())
             }
             "status" => {
-                assert_eq!(input["operationId"],effects.last().unwrap()["operationId"]);
+                let latest=effects.last().map(|r|&r["operationId"])
+                    .unwrap_or_else(|| if discovered["lastBridgeId"].is_string(){&discovered["lastBridgeId"]}else{&discovered["lastJobId"]});
+                assert_eq!(&input["operationId"],latest);
                 (game,effect.get("nextStatus").unwrap_or(&effect).clone())
             }
             "publish-expression" => {
@@ -510,4 +512,32 @@ fn minecraft_status_failure_does_not_erase_a_confirmed_start() {
     assert_eq!((prompts.len(),effects.len()),(1,1));
     assert!(prompts[0].to_string().contains("running") && prompts[0].to_string().contains("tool-unavailable"));
     assert!(text.contains("проверить") && !text.contains("не начала"));
+}
+
+#[test]
+fn minecraft_finished_bridge_is_rechecked_without_reissuing_or_reporting_on_other_topics() {
+    let mut game=ravine_game(json!({"blocksRequired":56,"hotbarBlocks":45,"availableBlocks":65,"missing":0}));
+    let id=Uuid::from_u128(2026);
+    game["lastBridgeId"]=json!(id);
+    game["lastJobId"]=json!(Uuid::from_u128(2027));
+    let mut rows=vec![json!({"role":"user","text":"давай пробуй построить мост"})];
+    let (prompts,effects,_)=minecraft_turn(rows.clone(),game.clone(),None,
+        json!({"result":{"state":"running","progress":{"step":"bridge","placed":0}}}));
+    assert_eq!(effects[0]["arguments"],json!({"steps":"bridge look 64"}));
+    assert_eq!(prompts.len(),1);
+    rows.push(json!({"role":"assistant","text":"Начинаю строить!"}));
+    rows.push(json!({"role":"user","text":"вот и дерево нормальное"}));
+    let (prompts,effects,_,reply)=simulate_minecraft(rows.clone(),game.clone(),None,Value::Null,
+        "Да, дуб хороший! А мост пока стоит на месте. Ни один блок не лёг.");
+    assert_eq!(reply,"Да, дуб хороший!");
+    assert!(effects.is_empty() && !prompts[0].to_string().contains("No result:"));
+    rows.push(json!({"role":"user","text":"а мост готов?"}));
+    for (status,n,answer) in [("completed",56,"Мост не готов, ни один блок не лёг."),("failed",44,"Мост готов, можно переходить!")] {
+        let (prompts,effects,reads,text)=simulate_minecraft(rows.clone(),game.clone(),None,
+            json!({"result":{"state":status,"operationId":id,"tool":"perform_steps","progress":{"placed":n}}}),answer);
+        assert_eq!((prompts.len(),effects.len(),reads),(1,0,1));
+        let prompt=prompts[0].to_string();
+        assert!(prompt.contains(status) && !prompt.contains(&id.to_string()));
+        assert!(text.contains(&n.to_string()) && !text.contains("можно переходить") && !text.contains("ни один"));
+    }
 }

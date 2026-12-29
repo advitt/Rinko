@@ -16,7 +16,7 @@ pub(crate) struct Actions {
     binding: Option<Binding>,
     pending: Option<Probe>,
     last: Option<Value>,
-    operations: std::collections::VecDeque<String>,
+    operations: std::collections::VecDeque<Job>,
     #[cfg(feature = "dev")]
     execution_declaration: Option<u64>,
     #[cfg(feature = "dev")]
@@ -50,11 +50,59 @@ impl Binding {
         if self.approval.actor_id != next.actor_id {
             return false;
         }
-        now < self.expires && self.port == port && self.approval.id == next.id
+        now < self.expires
+            && self.port == port
+            && self.approval.id == next.id
             && self.approval.conversation == next.conversation
             && self.approval.bot == next.bot
             && self.approval.player == next.player
             && self.approval.tools == next.tools
+    }
+}
+
+// One bounded journal per grant. Keep handles out of model prompts. Only
+// the first status read by the planner decides if a later reply is needed.
+struct Job {
+    id: String,
+    tool: String,
+    bridge: bool,
+    accepted: bool,
+    awaiting_status: bool,
+    notify: bool,
+}
+
+impl Job {
+    fn new(id: &str, tool: &str, args: &Value) -> Self {
+        let bridge = tool == "perform_steps"
+            && args["steps"].as_str().is_some_and(|steps| {
+                steps
+                    .split(';')
+                    .filter_map(|s| s.split_whitespace().next())
+                    .any(|op| op.eq_ignore_ascii_case("bridge"))
+            });
+        Self {
+            id: id.into(),
+            tool: tool.into(),
+            bridge,
+            accepted: false,
+            awaiting_status: false,
+            notify: false,
+        }
+    }
+
+    fn observe(&mut self, initial: bool, outcome: Option<&Value>) {
+        let task = outcome
+            .map(|v| &v["result"])
+            .filter(|r| r["operationId"] == self.id && r["tool"] == self.tool);
+        if initial {
+            self.accepted = task.is_some();
+            self.awaiting_status =
+                task.is_some_and(|r| r["state"] == "running" && r["continuous"] != true);
+        } else if self.awaiting_status {
+            self.awaiting_status = false;
+            // A missing first status still needs follow-up after a confirmed start.
+            self.notify = task.is_none_or(|r| r["state"] == "running");
+        }
     }
 }
 
@@ -64,6 +112,7 @@ struct Probe {
     request: u64,
     tool: Option<String>,
     operation: Option<String>,
+    status_for: Option<String>,
     report: bool,
     status: Option<u16>,
     body: Vec<u8>,
@@ -109,10 +158,27 @@ pub(crate) fn register() {
 }
 
 impl Actions {
+    fn known(&self, id: &str) -> bool {
+        self.operations.iter().any(|j| j.id == id)
+    }
+
+    fn journal(&self) -> Value {
+        let watch: Vec<_> = self
+            .operations
+            .iter()
+            .filter(|j| j.notify)
+            .map(|j| json!({"operationId":j.id,"name":j.tool,"bridge":j.bridge}))
+            .collect();
+        json!({"lastAction":self.last,"watch":watch})
+    }
+
     #[cfg(feature = "dev")]
     pub(crate) fn chat_actor(&self, conversation: &str, now: u64) -> Option<&str> {
-        self.binding.as_ref()
-            .filter(|binding| now < binding.expires && binding.approval.conversation == conversation)
+        self.binding
+            .as_ref()
+            .filter(|binding| {
+                now < binding.expires && binding.approval.conversation == conversation
+            })
             .and_then(|binding| binding.approval.actor_id.as_deref())
     }
 
@@ -150,7 +216,7 @@ impl Actions {
             if let Some(binding) = self.binding.as_mut() {
                 if binding.same_grant(port, &approval, now) {
                     binding.expires = now.saturating_add(90_000);
-                    return Ok(json!({ "lastAction": self.last }));
+                    return Ok(self.journal());
                 }
                 if binding.approval.id == approval.id && binding.expires > now {
                     return Err("invalid-action-approval");
@@ -170,7 +236,7 @@ impl Actions {
             self.last = None;
             self.operations.clear();
         }
-        Ok(json!({ "lastAction": self.last }))
+        Ok(self.journal())
     }
 
     pub(crate) fn stop(&mut self) {
@@ -231,7 +297,7 @@ impl Actions {
                 operation_id,
             } if conversation_id == approval.conversation
                 && binding_id == approval.id
-                && self.operations.contains(&operation_id) =>
+                && self.known(&operation_id) =>
             {
                 (
                     Some("task_status".into()),
@@ -247,7 +313,7 @@ impl Actions {
                 operation_id,
             } if conversation_id == approval.conversation
                 && binding_id == approval.id
-                && self.operations.contains(&operation_id) =>
+                && self.known(&operation_id) =>
             {
                 (
                     Some("cancel_task".into()),
@@ -294,7 +360,7 @@ impl Actions {
                 }
                 let operation = if tool["startsOperation"] == true {
                     #[cfg(feature = "dev")]
-                    if self.operations.contains(&operation_id) {
+                    if self.known(&operation_id) {
                         return Err("operation-already-submitted");
                     }
                     arguments.insert("operationId".into(), json!(operation_id));
@@ -330,19 +396,29 @@ impl Actions {
         )
         .map_err(http_error)?;
         if let Some(operation) = &operation
-            && !self.operations.contains(operation)
+            && !self.known(operation)
         {
             if self.operations.len() >= 32 {
                 self.operations.pop_front();
             }
-            self.operations.push_back(operation.clone());
+            self.operations.push_back(Job::new(
+                operation,
+                name.as_deref().unwrap_or_default(),
+                &arguments,
+            ));
         }
+        let status_for = if name.as_deref() == Some("task_status") {
+            arguments["operationId"].as_str().map(str::to_owned)
+        } else {
+            None
+        };
         self.pending = Some(Probe {
             binding: approval.id.clone(),
             query,
             request,
             tool: name,
             operation,
+            status_for,
             report,
             status: None,
             body: Vec::new(),
@@ -401,9 +477,26 @@ impl Actions {
                         fields.remove("bindsRecipient");
                     }
                 }
-                Ok(json!({"bindingId": approval.id, "tools": tools, "state": state}))
+                let mut report = json!({"bindingId": approval.id, "tools": tools, "state": state});
+                for (key, bridge_only) in [("lastJobId", false), ("lastBridgeId", true)] {
+                    if let Some(job) = self
+                        .operations
+                        .iter()
+                        .rev()
+                        .find(|j| j.accepted && (!bridge_only || j.bridge))
+                    {
+                        report[key] = json!(job.id);
+                    }
+                }
+                Ok(report)
             }
         });
+        if binding.is_some()
+            && let Some(id) = probe.operation.as_ref().or(probe.status_for.as_ref())
+            && let Some(job) = self.operations.iter_mut().find(|j| &j.id == id)
+        {
+            job.observe(probe.operation.is_some(), result.as_ref().ok());
+        }
         if let Some(name) = &probe.tool
             && probe.report
             && binding.is_some()
@@ -445,14 +538,56 @@ fn respond(query: u64, result: Result<Value, &'static str>) {
 
 #[cfg(test)]
 #[test]
+fn only_pending_jobs_need_one_follow_up_within_the_same_grant() {
+    let mut actions = Actions::default();
+    for (id, first, continuous) in [
+        ("slow", "running", false),
+        ("instant", "completed", false),
+        ("failed", "failed", false),
+        ("unknown", "", false),
+        ("follow", "running", true),
+    ] {
+        let tool = if continuous {
+            "follow_player"
+        } else {
+            "perform_steps"
+        };
+        let mut job = Job::new(id, tool, &json!({"steps":"equip dirt; bridge look 64"}));
+        let response = |s: &str| json!({"result":{"operationId":id,"state":s,"tool":tool,"continuous":continuous}});
+        job.observe(true, Some(&response("running")));
+        assert!(!job.notify);
+        job.observe(false, Some(&response(first)).filter(|_| !first.is_empty()));
+        job.observe(false, Some(&response("completed")));
+        assert_eq!(job.notify, matches!(id, "slow" | "unknown"));
+        actions.operations.push_back(job);
+    }
+    let report = actions.journal();
+    assert_eq!(report["watch"].as_array().unwrap().len(), 2);
+    assert_eq!(report["watch"][0]["bridge"], true);
+    actions.operations.clear();
+    assert_eq!(actions.journal()["watch"], json!([]));
+}
+
+#[cfg(test)]
+#[test]
 fn stale_panel_cannot_close_a_replacement_grant() {
-    let approval = |session| serde_json::from_value::<Approval>(json!({
-        "id":session,"conversation":"chat","bot":"bot","player":"Alex","tools":[]
-    })).unwrap();
-    let binding = Binding { approval: approval("new"), port: 8765, expires: 100 };
+    let approval = |session| {
+        serde_json::from_value::<Approval>(json!({
+            "id":session,"conversation":"chat","bot":"bot","player":"Alex","tools":[]
+        }))
+        .unwrap()
+    };
+    let binding = Binding {
+        approval: approval("new"),
+        port: 8765,
+        expires: 100,
+    };
     assert!(!binding.same_grant(8765, &approval("old"), 1));
     assert!(binding.same_grant(8765, &approval("new"), 1));
-    let mut actions = Actions { binding: Some(binding), ..Actions::default() };
+    let mut actions = Actions {
+        binding: Some(binding),
+        ..Actions::default()
+    };
     actions.update(8765, None, Some("old")).unwrap();
     assert!(actions.binding.is_some());
     actions.update(8765, None, Some("new")).unwrap();

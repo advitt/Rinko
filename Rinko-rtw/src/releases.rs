@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
-const PANEL_VERSION: &str = "0.2.28";
+const PANEL_VERSION: &str = "0.2.29";
 type Result<T> = std::result::Result<T, &'static str>;
 const API: &str = "https://api.github.com/repos/advitt/Rinko/releases";
 const LIMIT: usize = 12 * 1024 * 1024;
@@ -732,16 +732,17 @@ mod tests {
             zip.finish().unwrap().into_inner()
         };
         let full = !cfg!(feature = "hub-standalone");
+        let next = format!("{}.0.0", version(PANEL_VERSION).unwrap()[0] + 1);
         for (subject, v, variant, pass) in [
-            ("dev.rinko.minecraft", "0.2.29", full, true),
-            ("dev.rinko.minecraft", "0.2.29", !full, false),
+            ("dev.rinko.minecraft", next.as_str(), full, true),
+            ("dev.rinko.minecraft", next.as_str(), !full, false),
             ("dev.rinko.minecraft", PANEL_VERSION, full, false),
-            ("other", "0.2.29", full, false),
+            ("other", next.as_str(), full, false),
         ] {
             let mut bytes = make(subject, v, variant);
             let update = Update {
                 kind: "panel",
-                version: "0.2.29".into(),
+                version: next.clone(),
                 id: 9,
                 size: bytes.len(),
                 digest: format!("sha256:{:x}", Sha256::digest(&bytes)),

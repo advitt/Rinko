@@ -149,6 +149,7 @@ async function test() {
 
     await checkDelivery(client,()=>timer());
     await checkHistory(client,()=>timer());
+    await checkJobDelivery(client,()=>timer());
 
     // A saved execution with no recoverable handle must be skippable before
     // reconnecting. Never re-run it or acknowledge a different queue entry.
@@ -375,6 +376,59 @@ async function checkDelivery(base,tick) {
   assert.equal(disconnected,1);
   await sync.stop();
 }
+async function checkJobDelivery(base,tick) {
+  const id=()=>crypto.randomUUID();
+  const link={conversation:id(),player:'Alex',port:8765,serverId:id(),actorId:id(),actorName:'Rin',botId:id()};
+  const reply=value=>[new TextEncoder().encode(JSON.stringify(value))];
+  const ok=value=>reply({ok:true,value});
+  const sent=[],entries=[],appends=[];
+  let allocated, attempts=0;
+  const client={...base,getState:async()=>({}),setState:async()=>{},
+    async query(_,data) {
+      const a=JSON.parse(new TextDecoder().decode(data));
+      if (a.chat) {
+        if (a.chat.role==='assistant') sent.push(a.chat);
+        return reply({delivered:true});
+      }
+      if (a.inbox) return reply({messages:[]});
+      if (a.clear_inbox) return reply({cleared:true});
+      switch(a.method) {
+        case 'recent': return ok({conversation:{title:'Test',revision:'2',lastEntryId:null}});
+        case 'allocate': return ok(allocated=[id(),id()]);
+        case 'begin-attributed-append':
+          appends.push(a);
+          assert.equal(a.attribution.actorId,link.actorId);
+          assert.equal(a.attribution.kind,'actor');
+          return ok({status:'pending',operation:'b'.repeat(43),itemIds:allocated});
+        case 'status':
+          if (++attempts===1) return ok({status:'failed',reason:'stale-context'});
+          entries.push({...appends.at(-1),message:{role:'assistant',text:appends.at(-1).text}});
+          return ok({status:'unknown',itemIds:allocated});
+        case 'get-message':
+          return entries.length ? ok({...entries[0].message,attribution:entries[0].attribution})
+            :reply({ok:false,error:{code:'not-found'}});
+        case 'page': return ok({items:a.after?[]:entries});
+        case 'release': return ok({});
+        default: throw Error('Unexpected call '+a.method);
+      }
+    }};
+  const errors=[];
+  const sync=await createChatSync(client,s=>{if(s)errors.push(s)});
+  const {sessionId}=await sync.start(link);
+  const task=id();
+  sync.finishTask(id(),task,'stale session');
+  sync.finishTask(sessionId,task,'Мост готов!');
+  sync.finishTask(sessionId,task,'duplicate');
+  for(let i=0;i<5;i++) await tick();
+  assert.deepEqual(errors,[]);
+  assert.equal(appends.length,2);
+  assert.deepEqual(appends.map(a=>a.messageId),[allocated[0],allocated[0]]);
+  assert.deepEqual(sent.map(x=>x.text),['Мост готов!']);
+  assert.equal(sent[0].botId,link.botId);
+  assert.equal(sent[0].character,'Rin');
+  await sync.stop();
+}
+
 async function checkHistory(base,tick) {
   const id=()=>crypto.randomUUID();
   const link={conversation:id(),player:'Alex',port:8765,serverId:id(),actorId:id(),botId:id()};

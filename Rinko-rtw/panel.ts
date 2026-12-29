@@ -111,7 +111,7 @@ async function startPanel() {
       render();
     }
   };
-  const actions = createActions(client, error => report('tools', error), error => report('poll', error));
+  const actions = createActions(client, error => report('tools', error), error => report('poll', error),sync.finishTask);
   const chats = new DomainClient(client, 'rintawa/chat/v1');
   const characters = new DomainClient(client, 'rintawa/character/v2');
   const workflow = new DomainClient(client, 'rintawa/roleplay/v2');
@@ -126,6 +126,7 @@ async function startPanel() {
   let actorRequest = 0;
   let actorLoading = false;
   let autoActor: Actor | undefined;
+  let castNames=new Map<string,string>();
   let manualChat = '', manualBot = '', manualPlayer = '';
   let replacement = '';
   let savedBot:Bot|undefined;
@@ -232,6 +233,7 @@ async function startPanel() {
   async function loadActors(prior = 'auto') {
     const ticket = ++actorRequest;
     autoActor = undefined;
+    castNames.clear();
     const conversation = conversations.value;
     report('actors', '');
     actorLoading = RINTAWA_DEV && !!conversation;
@@ -246,6 +248,7 @@ async function startPanel() {
       autoActor = chooseExecutor(actors, {botName: bot?.name ?? '', narratorId,
         previous: sync.matchingActor(link), recent: speakers});
       const names = actors.map(a => a.name);
+      castNames=new Map(actors.map(a=>[a.actorId,a.name]));
       const label = (a: Actor) => a.actorId === narratorId ? a.name + ' · ' + t('narrator') : describe(a.name, a.actorId, names);
       const suggested = autoActor;
       executor.replaceChildren(option(suggested ? () => label(suggested) + ' · ' + t('auto') : msg('chooseActor'), 'auto'),
@@ -357,6 +360,7 @@ async function startPanel() {
       }
       if (!bot || !conversation || !player.value || (RINTAWA_DEV && executor.value !== '' && !actorId)) return;
       const link = {port: target, conversation, botId: bot.id, player: player.value, actorId,
+        actorName: actorId ? castNames.get(actorId) : undefined,
         motion: actorId ? motion.value : undefined, remember: remember.checked && bot.boundConversation !== conversation,
         serverId:game.serverId, replaceBot:replacement ? savedBot?.id : undefined,
         replaceChat:replacement ? savedBot?.boundConversation : undefined,

@@ -112,8 +112,17 @@ function host() {
           if (arg.itemId === 'b' && mock.delay) await new Promise(resolve => { mock.release = resolve; });
           return ok({items: ['player', ...mock.actors[arg.itemId]]});
         case 'get-actors': return ok({items: arg.itemIds.map(actorId => ({actorId, name: actorId}))});
-        case 'recent': return ok({conversation: {title: mock.title[arg.conversationId], lastEntryId: 'x'}, items: []});
-        case 'page': return ok({items: []});
+        case 'recent': return ok({conversation: {title: mock.title[arg.conversationId], revision:'1',lastEntryId: 'x'}, items: []});
+        case 'allocate': return ok(mock.ids=[crypto.randomUUID(),crypto.randomUUID()]);
+        case 'begin-attributed-append':
+          mock.reports.push(arg);
+          return ok({status:'pending',operation:'t'.repeat(43),itemIds:mock.ids});
+        case 'status': return ok({status:'committed',itemIds:mock.ids});
+        case 'release': return ok({});
+        case 'page': {
+          const last=mock.reports?.at(-1);
+          return ok({items:last && arg.after!==last.entryId ? [{...last,message:{role:'assistant',text:last.text}}]:[]});
+        }
       }
       if (arg.active_chat) return reply({chat: {conversation:'a', title: mock.title.a}});
       if (arg.chat?.role==='stop' && mock.brokenStop) return reply({error:'unreachable'});
@@ -128,9 +137,15 @@ function host() {
           {tool:'perform_steps',operationId:'bridge',state:'failed',reason:'not-enough-items',
            progress:{done:1,total:2,placed:0,bridgeStock:{required:49,available:39}}}]});
       }
+      if (arg.tools?.name==='task_status') {
+        const operationId=arg.tools.arguments.operationId;
+        const state=operationId==='old'?'cancelled':operationId==='partial'?'failed':mock.finished?'completed':'running';
+        return reply({result:{operationId,state,tool:'perform_steps',botId:mock.approvals.at(-1).bot,
+          progress:{done:state==='completed'?2:1,total:2,placed:state==='failed'?17:56},reason:state==='failed'?'path-blocked':undefined}});
+      }
       if (arg.tools) return reply({tools: [{name:'get_bot_state', enabled:true, description:'State',
         inputSchema: {required:['botId'], properties:{}}}]});
-      if (arg.action_approval) { mock.approvals.push(arg.action_approval); return reply({lastAction:null}); }
+      if (arg.action_approval) { mock.approvals.push(arg.action_approval); return reply({lastAction:null,watch:mock.watch}); }
       if (arg.clear_inbox || arg.clear_actions) {
         if (arg.clear_inbox) mock.queueCleared = true;
         if (arg.clear_actions) {
@@ -154,7 +169,7 @@ async function test(page) {
   const files={};
 
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.28').replaceAll('__SETUP_VERSION__','0.2.83-hug.12')],
+    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.29').replaceAll('__SETUP_VERSION__','0.2.83-hug.12')],
 
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
@@ -355,6 +370,23 @@ async function test(page) {
   assert.equal(await page.evaluate(() => mock.sent.at(-1).actorId), 'Юки');
   assert.equal(await page.evaluate(() => mock.sent.at(-1).remember), false);
   assert.match(await label('connection-detail'), /Сохранена в мире/);
+  await page.evaluate(()=>{
+    mock.reports=[];
+    mock.watch=['old','job'].map(operationId=>({operationId,name:'perform_steps',bridge:true}));
+  });
+  await page.waitForFunction(()=>document.querySelector('#operations').textContent.includes('56'));
+  assert.equal(await page.evaluate(()=>mock.reports.length),0);
+  await page.evaluate(()=>{mock.finished=true});
+  await page.waitForFunction(()=>mock.sent.at(-1)?.text?.includes('56'));
+  const [report]=await page.evaluate(()=>mock.reports);
+  assert.deepEqual(report.attribution,{kind:'actor',actorId:'Юки',name:'Юки',generatedBy:null});
+  assert.match(report.text,/Мост готов.*56/);
+  assert.equal(await page.evaluate(()=>mock.sent.at(-1).messageId),report.messageId);
+  await page.evaluate(()=>{mock.watch.push({operationId:'partial',name:'perform_steps',bridge:true})});
+  await page.waitForFunction(()=>mock.sent.at(-1)?.text?.includes('17'));
+  assert.match(await page.evaluate(()=>mock.sent.at(-1).text),/Не получилось.*препятствие.*17/);
+  assert.equal(await page.evaluate(()=>mock.reports.length),2);
+  await page.evaluate(()=>{delete mock.watch; delete mock.reports;});
   await click('toggle');
   // Selecting a different bot must not replace the world's only saved pair silently.
   await page.evaluate(() => { mock.bots.push({id:'yuki', name:'Юки'}); });
@@ -511,7 +543,7 @@ async function test(page) {
     for (const [id,kind,bytes] of [[20,'panel','504b030445'],[21,'windows','4d5a555044'],[22,'linux','504b030455']]) {
       const data=Uint8Array.from(bytes.match(/../g),x=>parseInt(x,16));
       const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
-      mock.updates.push({id,kind,version:'0.2.29',size:data.length,bytes,
+      mock.updates.push({id,kind,version:'0.2.30',size:data.length,bytes,
         digest:'sha256:'+Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('')});
     }
     mock.empty=mock.limited=mock.disconnected=false;
@@ -521,7 +553,7 @@ async function test(page) {
   await page.click('#updates summary');
   await page.click('#check-updates');
   await page.waitForSelector('#import-update:enabled');
-  assert.match(await label('update-badge'),/0\.2\.28 → 0\.2\.29/);
+  assert.match(await label('update-badge'),/0\.2\.29 → 0\.2\.30/);
   assert.equal(await page.evaluate(()=>mock.imports),undefined);
   await page.evaluate(()=>{mock.rejectUpdate=true;});
   await page.click('#save-update');
@@ -534,11 +566,11 @@ async function test(page) {
   await page.evaluate(()=>{mock.noImport=false;});
   await page.click('#import-update');
   await page.waitForSelector('#import-update',{state:'hidden'});
-  assert.match(await label('update-result'),/0\.2\.29/);
+  assert.match(await label('update-result'),/0\.2\.30/);
   assert.equal(await page.evaluate(()=>mock.imports),2);
   await page.click('#save-update');
   await page.waitForSelector('#save-update:enabled');
-  assert.equal(await page.evaluate(()=>mock.download),'Rinko-0.2.29.rtw');
+  assert.equal(await page.evaluate(()=>mock.download),'Rinko-0.2.30.rtw');
   for (const platform of ['windows','linux']) {
     await page.selectOption('#installer-os',platform);
     await page.click('#save-installer');

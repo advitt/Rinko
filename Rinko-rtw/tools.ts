@@ -9,12 +9,14 @@ type Tool = {
   enabled: boolean;
   inputSchema: { required: string[]; properties: Record<string, unknown> };
 };
-type Operation = { operationId: string; state: keyof typeof states; reason?: string; transferred?: number; dropped?: number;
+type Operation = { operationId: string; state: keyof typeof states; tool?:string; botId?:string; reason?: string; transferred?: number; dropped?: number;
   progress?: { done:number; total:number; placed:number; transferred:number; dropped:number;
     bridgeStock?: {required:number;available:number} } };
 type Action = { name: string; operationId?: string; response?: { result?: unknown; error?: string }; error?: string };
 type Target = ChatLink & { botId: string; sessionId: string };
-type Session = { target: Target; approval: object; last: string; update?: Promise<void>; closing?: boolean; timer?: ReturnType<typeof setTimeout> };
+type Watch = {operationId:string; name:string; bridge:boolean};
+type Session = { target: Target; approval: object; last: string; watch:Map<string,Watch>; reported:Set<string>;
+  update?: Promise<void>; closing?: boolean; timer?: ReturnType<typeof setTimeout> };
 
 const states = { running: msg('running'), completed: msg('completed'), cancelled: msg('cancelled'), failed: msg('failed'), unknown: msg('unknown') };
 const labels: Record<string, Label> = {
@@ -43,7 +45,29 @@ const errors: Record<string, Label> = {
   'path-blocked': msg('blockedPath'),
 };
 
-export function createActions(client: Client, reportError: (error: string) => void, reportPoll: (error: string) => void) {
+// Only a known terminal state can produce a second message. Never copy raw
+// server error strings, step text or item labels into a character's speech.
+export function taskReply(job: Watch, result: Operation) {
+  if (result.operationId!==job.operationId || result.tool!==job.name ||
+      (result.state!=='completed' && result.state!=='failed')) return;
+  const placed=result.progress?.placed;
+  const pieces:string[]=[];
+  if (result.state==='completed') {
+    pieces.push(t(job.bridge ? 'bridgeReady' : job.name==='collect_item' ? 'gathered'
+      : job.name==='go_to' ? 'arrived' : 'jobDone'));
+  } else {
+    pieces.push(t('jobFailed'));
+    const reason=result.reason;
+    if (reason==='timeout') pieces.push(t('jobTimeout'));
+    else if (reason && Object.hasOwn(errors,reason)) pieces.push(resolve(errors[reason]));
+  }
+  if (typeof placed==='number' && Number.isSafeInteger(placed) && placed>0)
+    pieces.push(t('jobBlocks',{n:placed}));
+  return pieces.join(' ');
+}
+
+export function createActions(client: Client, reportError: (error: string) => void, reportPoll: (error: string) => void,
+                              onFinish: (sessionId:string, id:string, text:string)=>void) {
   const journal = document.querySelector<HTMLUListElement>('#operations')!;
   const activity = document.querySelector<HTMLElement>('#activity')!;
   const operations = new Map<string, { name: string; value: Operation }>();
@@ -116,11 +140,17 @@ export function createActions(client: Client, reportError: (error: string) => vo
   }
 
   async function sendApproval(current: Session) {
-    const response = await minecraftRequest<{ lastAction?: Action | null; error?: string }>(client, {
+    const response = await minecraftRequest<{ lastAction?: Action | null; watch?:Watch[]; error?: string }>(client, {
       port: current.target.port, action_approval: current.approval,
     });
     if (response.error || !Object.hasOwn(response, 'lastAction')) throw new Error(t('toolDenied'));
-    if (session !== current || !response.lastAction) return;
+    if (session !== current || current.closing) return;
+    // The backend keeps the last 32 operations of the current grant. A fast
+    // subsequent command may have replaced lastAction before our first poll.
+    const watches = new Map((response.watch ?? []).map(job=>[job.operationId,job] as const));
+    for (const id of current.reported) if (!watches.has(id)) current.reported.delete(id);
+    current.watch=watches;
+    if (!response.lastAction) return;
     const action = response.lastAction;
     const fingerprint = JSON.stringify(action);
     if (current.last === fingerprint) return;
@@ -138,11 +168,26 @@ export function createActions(client: Client, reportError: (error: string) => vo
     try {
       if (current.closing) return;
       await publish(current);
+      if (session!==current || current.closing) return;
+      for (const [id,job] of current.watch) {
+        if (!current.reported.has(id) && !operations.has(id))
+          remember(job.name,{operationId:id,state:'unknown'});
+      }
       for (const { name, value } of [...operations.values()]) {
         if (session !== current || current.closing) return;
         if (!['running', 'unknown'].includes(value.state)) continue;
         const response = await toolRequest<Operation>(current.target, 'task_status', { operationId: value.operationId });
-        if (response.result && operations.get(value.operationId)?.value === value) remember(name, response.result);
+        if (session!==current || current.closing) return;
+        if (operation(response.result) && response.result.operationId===value.operationId &&
+            operations.get(value.operationId)?.value === value) remember(name, response.result);
+      }
+      for (const [id,job] of current.watch) {
+        const result=operations.get(id)?.value;
+        if (!result || current.reported.has(id) || result.botId!==current.target.botId ||
+            result.tool!==job.name || result.state==='running' || result.state==='unknown') continue;
+        current.reported.add(id);
+        const line=taskReply(job,result);
+        if (line) onFinish(current.target.sessionId,id,line);
       }
       if (session === current) reportPoll('');
     } catch (error) {
@@ -150,7 +195,8 @@ export function createActions(client: Client, reportError: (error: string) => vo
     } finally {
       if (session === current && !current.closing) {
         render();
-        current.timer = setTimeout(() => void poll(current), 2500);
+        const watching=[...current.watch.keys()].some(id=>!current.reported.has(id));
+        current.timer = setTimeout(() => void poll(current), watching ? 500 : 1250);
       }
     }
   }
@@ -162,7 +208,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
       const tools = response.tools?.filter(tool => tool.enabled && tool.inputSchema.required.includes('botId'));
       if (!tools?.length) throw new Error(t('noTools'));
       const current: Session = {
-        target, last: '',
+        target, last: '', watch:new Map(),reported:new Set(),
         approval: { id: target.sessionId, conversation: target.conversation, player: target.player,
           bot: target.botId, tools: tools.map(modelTool), actorId: target.actorId },
       };
@@ -175,7 +221,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
       }
       if (current.closing || session!==current) return;
       const active: Session = current;
-      active.timer = setTimeout(() => void poll(active), 2500);
+      active.timer = setTimeout(() => void poll(active), 1250);
       render();
     },
     async stop() {

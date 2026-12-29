@@ -4,6 +4,7 @@ use super::{Decision, Value, json};
 pub(super) enum Route {
     Chat,
     Observe,
+    Progress { bridge: bool },
     Local(Decision),
     Bridge,
     Stock,
@@ -156,6 +157,63 @@ pub(super) fn route(text: &str) -> Route {
     // A retry only becomes an order if the current visible conversation
     // resolves it to a simple bridge request. Never inherit a list of steps.
     let plain = normalized.trim_end_matches(['?', '!', '.']).trim();
+    let check = plain.strip_prefix("а ").unwrap_or(plain);
+    if matches!(
+        check,
+        "как там мост"
+            | "мост готов"
+            | "мост уже готов"
+            | "готов мост"
+            | "что с мостом"
+            | "ты построила мост"
+            | "ты построил мост"
+            | "мост построен"
+            | "мост построила"
+            | "мост построил"
+            | "построила мост"
+            | "построил мост"
+            | "как там стройка"
+            | "можно переходить"
+            | "is the bridge done"
+    ) || (normalized.ends_with('?')
+        && check.contains("мост")
+        && [
+            "готов",
+            "получил",
+            "достро",
+            "построил",
+            "поставил",
+            "положил",
+            "законч",
+            "строится",
+            "построен",
+        ]
+        .iter()
+        .any(|s| check.contains(s)))
+    {
+        return Route::Progress { bridge: true };
+    }
+    if matches!(
+        check,
+        "готово"
+            | "уже готово"
+            | "как успехи"
+            | "как дела с заданием"
+            | "как продвигается"
+            | "сколько блоков поставила"
+            | "сколько блоков поставил"
+            | "ты закончила"
+            | "ты закончил"
+            | "получилось"
+            | "ты уже закончила"
+            | "ты уже закончил"
+            | "закончила"
+            | "закончил"
+            | "сколько поставила"
+            | "are you done"
+    ) {
+        return Route::Progress { bridge: false };
+    }
     if matches!(
         plain,
         "хватает"
@@ -239,7 +297,10 @@ pub(super) fn route(text: &str) -> Route {
     ) {
         return Route::Gather;
     }
-    let imperative = imperative.strip_prefix("попробуй ").unwrap_or(imperative);
+    let imperative = imperative
+        .strip_prefix("попробуй ")
+        .or_else(|| imperative.strip_prefix("пробуй "))
+        .unwrap_or(imperative);
     let imperative = imperative
         .strip_suffix(" через обрыв")
         .unwrap_or(imperative);
@@ -398,7 +459,10 @@ mod tests {
             "что видишь?",
             "видишь обрыв?",
         ] {
-            assert!(matches!(route(text), Route::Observe), "{text}");
+            assert!(
+                matches!(route(text), Route::Observe | Route::Progress { .. }),
+                "{text}"
+            );
         }
         for text in [
             "слот 10",
