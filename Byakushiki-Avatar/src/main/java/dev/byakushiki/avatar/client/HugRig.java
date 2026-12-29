@@ -66,12 +66,22 @@ final class HugRig {
                 a==null || b==null?.64:(length[0]+length[1])*.5);
     }
     Vec3d hand(int sign) {
-        var joint=shoulders[sign>0?1:0];
+        int i=sign>0?1:0;
+        var joint=shoulders[i];
+        if (pose.five()!=null) {
+            if (wrists[i]!=null) return wrists[i];
+            // Fallback for packs without a recognizable arm.
+            return center.add(right.multiply(sign*size.halfSpan()))
+                    .add(0,size.shoulders()+.35*size.arm(),0).subtract(forward.multiply(size.arm()*.86));
+        }
         if(joint==null) joint=center.add(0,size.shoulders(),0).add(right.multiply(size.halfSpan()*sign));
         // Approach from outside the silhouette before sliding in behind the
         // shoulder. Leave room for the player's cuff beside the head.
         double close=pose.fold(-sign);
         double sweep=.11*(1-close);
+        // Lift the following palm away from the back before each gentle pat.
+        if (sign>0) joint=joint.add(right.multiply(.052*pose.pat()))
+                .add(forward.multiply(.049*pose.pat())).add(0,.037*pose.pat(),0);
         if(pose.variant()==HugMotion.Variant.WAIST) {
             double drop=Math.clamp(size.shoulders()*.30,.16,.56);
             double edge=.075+sweep-.025*pose.squeeze();
@@ -94,6 +104,7 @@ final class HugRig {
         // Open relative to the partner, then fold around the viewer. Keep the
         // partner's wrists below the player's raised elbows and vice versa.
         double len=length[i];
+        if (p.five()!=null) return p.five().goal(shoulders[i],forward,right,len,sign);
         boolean low=p.variant().playerOver(sign);
         double openY=low?-.51:-.28;
         // For a short companion, clear the lower edge of the player's sleeve
@@ -112,7 +123,7 @@ final class HugRig {
         // shoulder instead of pointing the end of the sleeve at their face.
         double clearance=Math.clamp((.62-len)*.48,0,.115);
         var hold=right.multiply(sign*(.385+clearance-.055*p.squeeze()))
-                .add(0,holdY+.009*p.breath(),0)
+                .add(0,holdY+.009*p.breath()+.012*sign*p.sway(),0)
                 .add(forward.multiply(.045-.085*p.squeeze()));
         double close=p.fold(sign);
         double round=4*close*(1-close)*len;
@@ -147,9 +158,8 @@ final class HugRig {
                 if(measure) measureHead(inverse.mul(m.peek().getPositionMatrix(),new Matrix4f()),x,y,z,head);
                 rotate(m,x,y,z,p.pitch(),p.yaw(),p.roll());
             }
-            case "body","torso","bipedbody","upperbody" -> rotate(m,x,y,z,-p.bend(),-3*p.near(),2.5f*p.lean()+1.6f*p.step());
-            case "leftleg","legleft","legleftupper","bipedleftleg" -> rotate(m,x,y,z,21*p.step(),0,0);
-            case "rightleg","legright","legrightupper","bipedrightleg" -> rotate(m,x,y,z,-21*p.step(),0,0);
+            case "body","torso","bipedbody","upperbody" ->
+                    rotate(m,x,y,z,-p.bend(),-3*p.near()-p.turn()*p.weight(),2.5f*p.lean()+1.4f*p.sway());
             case "leftforearm","rightforearm" -> {
                 int sign=key.startsWith("left")?1:-1;
                 var target=wrists[sign>0?1:0];
@@ -185,7 +195,11 @@ final class HugRig {
             wrists[i]=shoulders[i].add(span.normalize().multiply(reach));
             target=elbow(shoulders[i],wrists[i],right.multiply(sign),a,length[i]-a);
         } else wrists[i]=target;
-        aim(m,local,x,y,z,rest,target,pose.arm(sign));
+        aim(m,local,x,y,z,new Vector3f(rest),target,pose.arm(sign));
+        if (pose.five()!=null && upper<=0) {
+            var posed=inverse.mul(m.peek().getPositionMatrix(),new Matrix4f());
+            wrists[i]=point(posed,x+rest.x,y+rest.y,z+rest.z);
+        }
     }
 
     private static void aim(MatrixStack m,Matrix4f local,float x,float y,float z,Vector3f rest,Vec3d target,float weight) {
@@ -205,9 +219,8 @@ final class HugRig {
         b.head.yaw=(1-p.weight())*b.head.yaw-p.yaw()*rad;
         b.head.roll=p.roll()*rad;
         b.body.pitch+=rad*p.bend();
-        b.body.roll+=rad*(2.5f*p.lean()+1.6f*p.step());
-        b.leftLeg.pitch-=21*rad*p.step();
-        b.rightLeg.pitch+=21*rad*p.step();
+        b.body.yaw+=rad*p.turn()*p.weight();
+        b.body.roll+=rad*(2.5f*p.lean()+1.4f*p.sway());
         var mat=inverse.mul(m.peek().getPositionMatrix(),new Matrix4f());
         var inv=new Matrix4f(mat).invert();
         for(int i=0;i<2;i++) {
@@ -226,6 +239,10 @@ final class HugRig {
             var angles=new Quaternionf().rotationZYX(arm.roll,arm.yaw,arm.pitch)
                     .slerp(turn,w).getEulerAnglesZYX(new Vector3f());
             arm.setAngles(angles.x,angles.y,angles.z);
+            if (p.five()!=null) {
+                var hand=new Quaternionf().rotationZYX(angles.z,angles.y,angles.x).transform(new Vector3f(0,12,0));
+                wrists[i]=point(mat,(arm.pivotX+hand.x)/16,(arm.pivotY+hand.y)/16,(arm.pivotZ+hand.z)/16);
+            }
         }
         face=1.62;radius=.25;
         b.hat.copyTransform(b.head);

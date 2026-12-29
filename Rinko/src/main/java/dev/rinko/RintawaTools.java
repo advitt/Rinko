@@ -56,7 +56,15 @@ final class RintawaTools {
                     List.of(OPERATION), this::cancel)
     );
 
+    List<Object> results() {
+        return operations.values().stream().map(Operation::view).toList();
+    }
+
     Object handle(JsonObject request, boolean controlEnabled) {
+        return handle(request,controlEnabled,null,null);
+    }
+
+    Object handle(JsonObject request, boolean controlEnabled, UUID linkedBot, String linkedPlayer) {
         if (request.isEmpty()) {
             return Map.of("tools", tools.stream().map(tool -> tool.describe(controlEnabled)).toList());
         }
@@ -80,6 +88,10 @@ final class RintawaTools {
                 args.addProperty("mode", "follow");
             }
             tool.validate(args);
+            if (linkedPlayer!=null && (args.has("botId") && !uuid(args,"botId").equals(linkedBot)
+                    || args.has("player") && !playerName(args).equalsIgnoreCase(linkedPlayer))) {
+                throw new IllegalArgumentException("tool-binding-changed");
+            }
             return Map.of("result", tool.run().apply(args));
         } catch (IllegalArgumentException | ArithmeticException e) {
             return Map.of("error", e.getMessage() != null && e.getMessage().matches("[a-z-]{1,50}")

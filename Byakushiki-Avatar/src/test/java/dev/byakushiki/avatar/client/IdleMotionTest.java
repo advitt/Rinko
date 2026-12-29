@@ -37,7 +37,7 @@ public class IdleMotionTest {
         assertTrue(turn>16 && bend>12 && stretch>70);
     }
 
-    @Test public void sixDifferentGesturesWithRealPauses() {
+    @Test public void eightDifferentGesturesWithRealPauses() {
         var idle=new IdleMotion(15);
         var seen=new java.util.HashSet<String>();
         String previous="";
@@ -54,7 +54,8 @@ public class IdleMotionTest {
                 String name=idle.control(null);
                 assertNotEquals(previous,name);
                 assertTrue(seen.add(name));
-                if (seen.size()==6) seen.clear();
+                assertFalse(name.endsWith("wave") || name.endsWith("bow"));
+                if (seen.size()==8) seen.clear();
                 previous=name;
                 starts++;
             }
@@ -109,8 +110,9 @@ public class IdleMotionTest {
             boolean active=frame.idle.gesture()!=IdleClips.Pose.NONE;
             if (active && !moving) {
                 if (starts==0) assertTrue(t>=4 && t<=8.04);
-                assertFalse(state.idle.control(null).contains("stretch"));
-                assertFalse(state.idle.control(null).contains("hand"));
+                // The torch remains in the right hand even during a mirrored stretch.
+                var grip=frame.idle.gesture().right();
+                assertEquals(-.65f*frame.idle.gesture().waist().pitch(),grip.pitch(),.0001);
                 starts++;
             }
             moving=active;

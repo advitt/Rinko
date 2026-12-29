@@ -86,6 +86,9 @@
   "commandPending": "Entrée /rin non confirmée. Renvoi désactivé.",
   "replyPending": "Réponse non confirmée. Renvoi désactivé.",
   "petted": "Le joueur vous caresse doucement la tête.",
+  "hugCompleted": "Vous et le joueur vous êtes pris dans les bras.",
+  "hugCancelled": "L’étreinte a été interrompue.",
+  "hugDeclined": "Vous avez refusé le câlin du joueur.",
   "petRejected": "Le joueur vous a caressé la tête trop brusquement. Cela vous a déplu.",
   "eventsRequired": "Les réactions nécessitent un seul composant External Events dans ce monde.",
   "responseError": "erreur de réponse",
@@ -263,5 +266,17 @@
   "differentVersion": "Une autre version est ouverte. Fermez-la et téléchargez la version choisie.",
   "savedWindows": "Ouvrez {name} sous Windows et réduisez la fenêtre.",
   "savedLinux": "Dans Téléchargements, exécutez java -jar \"{name}\". Vous pouvez réduire la fenêtre.",
-  "installerFailed": "Impossible d’enregistrer l’installateur. Vérifiez les autorisations."
+  "installerFailed": "Impossible d’enregistrer l’installateur. Vérifiez les autorisations.",
+  "updates": "Mises à jour de Rinko",
+  "checkUpdates": "Vérifier sur GitHub",
+  "importUpdate": "Ajouter à la bibliothèque",
+  "saveUpdate": "Enregistrer le .rtw",
+  "availablePanel": "Le panneau {version} est disponible.",
+  "noPanelUpdate": "Aucun panneau plus récent.",
+  "availableSetup": "Les nouveaux installateurs pour {versions} sont disponibles dans la section du mod.",
+  "importedUpdate": "Le panneau {version} est dans la bibliothèque. Arrêtez le monde et sélectionnez cette version de Rinko dans Paquets.",
+  "savedUpdate": "Ouvrez Paquets et choisissez Ajouter un RTW après l’enregistrement. Arrêtez le monde avant de changer de version.",
+  "importPermission": "Autorisez l’import de paquets et réessayez ou enregistrez le .rtw.",
+  "updateFailed": "Impossible de charger ou d’importer le paquet vérifié. Actualisez la liste ou enregistrez le .rtw séparément.",
+  "embeddedFallback": "Utilisation de l’installateur intégré."
 }

@@ -86,6 +86,9 @@
   "commandPending": "/rin noch nicht bestätigt. Erneutes Senden deaktiviert.",
   "replyPending": "Antwort nicht bestätigt. Erneutes Senden deaktiviert.",
   "petted": "Der Spieler streichelt Ihnen sanft über den Kopf.",
+  "hugCompleted": "Ihr habt euch umarmt.",
+  "hugCancelled": "Die Umarmung wurde unterbrochen.",
+  "hugDeclined": "Du hast die Umarmung abgelehnt.",
   "petRejected": "Der Spieler hat Sie zu grob am Kopf gestreichelt. Das gefiel Ihnen nicht.",
   "eventsRequired": "Reaktionen benötigen genau eine External Events-Komponente in dieser Welt.",
   "responseError": "Antwortfehler",
@@ -263,5 +266,17 @@
   "differentVersion": "Eine andere Version ist geöffnet. Schließen Sie diese und laden Sie die gewünschte Version herunter.",
   "savedWindows": "Öffnen Sie {name} in Windows und minimieren Sie das Fenster.",
   "savedLinux": "Führen Sie im Downloadordner java -jar \"{name}\" aus. Sie können das Fenster minimieren.",
-  "installerFailed": "Installer konnte nicht gespeichert werden. Prüfen Sie die Berechtigungen."
+  "installerFailed": "Installer konnte nicht gespeichert werden. Prüfen Sie die Berechtigungen.",
+  "updates": "Rinko-Updates",
+  "checkUpdates": "GitHub prüfen",
+  "importUpdate": "Zur Bibliothek hinzufügen",
+  "saveUpdate": ".rtw speichern",
+  "availablePanel": "Panel {version} ist verfügbar.",
+  "noPanelUpdate": "Kein neueres Panel gefunden.",
+  "availableSetup": "Neue Installer für {versions} sind im Mod-Bereich verfügbar.",
+  "importedUpdate": "Panel {version} ist in der Bibliothek. Stoppe die Welt und wechsle in Pakete zur neuen Rinko-Version.",
+  "savedUpdate": "Öffne nach dem Speichern Pakete und wähle RTW hinzufügen. Stoppe die Welt vor dem Wechsel.",
+  "importPermission": "Erlaube den Paketimport und versuche es erneut oder speichere die .rtw-Datei.",
+  "updateFailed": "Das geprüfte Paket konnte nicht geladen oder importiert werden. Aktualisiere die Liste oder speichere die .rtw-Datei separat.",
+  "embeddedFallback": "Der mitgelieferte Installer wird verwendet."
 }

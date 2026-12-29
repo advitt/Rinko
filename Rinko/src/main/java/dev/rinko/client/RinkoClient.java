@@ -23,7 +23,7 @@ public final class RinkoClient implements ClientModInitializer, AvatarIntegratio
         var server=mc.getServer();
         var id=bot.getUuid();
         String actor=AvatarSignals.actor(id);
-        if(server==null || mc.player==null || actor==null) return;
+        if(server==null || mc.player==null || actor==null || !"pair".equals(zone) || !"hug".equals(type)) return;
         var owner=mc.player.getUuid();
         String name=bot.getGameProfile().getName();
         server.execute(()->{
@@ -31,7 +31,7 @@ public final class RinkoClient implements ClientModInitializer, AvatarIntegratio
             var p=server.getPlayerManager().getPlayer(owner);
             if(p!=null && server.isHost(p.getGameProfile()) && b!=null && id.equals(b.getUuid())
                     && actor.equals(AvatarSignals.actor(id)) && dev.byakushiki.api.BotInteractions.inReach(p,b))
-                dev.rinko.Conversation.LOCAL.contact(id,zone,type,result,System.nanoTime());
+                dev.rinko.Awareness.hug(b,result);
         });
     }
     @Override public String emotion(UUID bot, long tick) { return AvatarSignals.emotion(bot,tick); }

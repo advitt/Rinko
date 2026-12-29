@@ -1,5 +1,6 @@
 package dev.byakushiki.avatar.client.model;
 
+import dev.byakushiki.avatar.client.AnimationPlan;
 import dev.byakushiki.avatar.client.HandAnchors;
 import dev.byakushiki.avatar.client.HugScreen;
 import dev.byakushiki.avatar.client.IdleMotion;
@@ -22,7 +23,6 @@ import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -91,12 +91,14 @@ public final class BedrockEntityRenderer {
         final Map<String, BonePose> poses = new HashMap<>();
         final Map<String,BonePose> previous=new HashMap<>();
         String manual="";
-        double manualStart,transitionStart;
+        double manualStart,transitionStart,transitionDuration=.15;
         boolean restart;
         String activeMainAnim = "";
         double mainStart;
         double overlayStart;
         String activeOverlay = "";
+        String face="",speech="";
+        double faceStart,speechStart;
         float prevBodyYaw = Float.NaN;
         double prevTimeSec = 0.0;
         String varsModelId = "";
@@ -146,26 +148,34 @@ public final class BedrockEntityRenderer {
         float bodyYaw=look.body();
         double nowSec = (entity.age + (double)tickDelta) / 20.0;
         float headYaw=look.head();
-        String mood=state.idle.observe(entity,look,tickDelta);
+        boolean paired=HugScreen.hideItems(entity);
+        var gesture=InteractionPose.get(entity);
+        String mood=state.idle.observe(entity,look,tickDelta,gesture);
         state.idle.turning(nowSec,bodyYaw,headYaw);
         double dt = Math.max(0.001, nowSec - state.prevTimeSec);
         double yawSpeed = Float.isNaN(state.prevBodyYaw) ? 0.0 : MathHelper.wrapDegrees(bodyYaw - state.prevBodyYaw) / dt;
         state.prevBodyYaw = bodyYaw;
         state.prevTimeSec = nowSec;
 
-        String mainAnimName = selectMainAnimation(entity, model, customPose);
         var manual=model.animations.get(state.manual);
-        if (manual!=null) {
-            if (manual.loopMode==BedrockModelData.LoopMode.ONCE && manual.length>0 &&
-                    nowSec-state.manualStart>=manual.length) state.manual="";
-            else mainAnimName=state.manual;
-        }
-
-        String overlayAnim = selectOverlayAnimation(entity, model);
+        if (manual!=null && manual.loopMode==BedrockModelData.LoopMode.ONCE && manual.length>0 &&
+                nowSec-state.manualStart>=manual.length) state.manual="";
+        float walk=Math.clamp(entity.limbAnimator.getSpeed(tickDelta)*3,0,1);
+        String posture=AnimationPlan.posture(entity,entity.isOnGround());
+        var plan=AnimationPlan.select(name->model.animations.containsKey(name) ? name : "",
+                posture,walk,entity.isSprinting(),mood,
+                customPose,state.idle.speaking(nowSec),!state.manual.isEmpty(),entity.hurtTime>0,
+                !paired && entity.isUsingItem(),entity.getActiveHand()==net.minecraft.util.Hand.OFF_HAND,!paired && entity.handSwinging);
+        boolean shift=state.idle.posture(nowSec,posture,plan);
+        String mainAnimName=plan.manual() ? state.manual : plan.base();
+        String overlayAnim=plan.action();
+        if (!state.face.equals(plan.face())) { state.face=plan.face(); state.faceStart=nowSec; }
+        if (!state.speech.equals(plan.speech())) { state.speech=plan.speech(); state.speechStart=nowSec; }
         if (state.restart || !mainAnimName.equals(state.activeMainAnim) || !overlayAnim.equals(state.activeOverlay)) {
             for (var entry:state.poses.entrySet())
                 state.previous.computeIfAbsent(entry.getKey(),k->new BonePose()).copy(entry.getValue());
             state.transitionStart=nowSec;
+            state.transitionDuration=shift ? IdleMotion.SHIFT_BLEND : .15;
         }
         if (state.restart || !mainAnimName.equals(state.activeMainAnim)) {
             state.restart=false;
@@ -195,6 +205,7 @@ public final class BedrockEntityRenderer {
         double globalTimeSec = nowSec;
 
         state.molang.updateFromEntity(entity, tickDelta, globalTimeSec, yawSpeed);
+        if (paired) state.molang.hasMainhand=state.molang.hasOffhand=false;
         float tracking=1-HugScreen.paired(entity);
         state.molang.headYaw=MathHelper.wrapDegrees(headYaw-bodyYaw)*tracking;
         state.molang.headPitch=look.pitch()*tracking;
@@ -234,6 +245,10 @@ public final class BedrockEntityRenderer {
             applyAnimation(blink,state.molang,state.poses,true);
         }
 
+        // Dialogue overlays have their own clocks, independent of walk/run transitions.
+        applyDialogue(model,state,state.face,nowSec-state.faceStart,state.idle.strength(mood));
+        if (!state.speech.equals(state.face)) applyDialogue(model,state,state.speech,nowSec-state.speechStart,1);
+
         // Action overlay (swing_hand, attacked, use_mainhand, use_offhand)
         if (!overlayAnim.isEmpty()) {
             BedrockModelData.AnimationDef ov = model.animations.get(overlayAnim);
@@ -252,18 +267,17 @@ public final class BedrockEntityRenderer {
             }
         }
 
-        if (overlayAnim.isEmpty() && !entity.isSleeping()) {
+        if (!paired && overlayAnim.isEmpty() && !entity.isSleeping()) {
             applyHandPose(entity,state.poses,Arm.RIGHT,tickDelta);
             applyHandPose(entity,state.poses,Arm.LEFT,tickDelta);
         }
-        float blend=Math.clamp((float)((nowSec-state.transitionStart)/.15),0,1);
+        float blend=Math.clamp((float)((nowSec-state.transitionStart)/state.transitionDuration),0,1);
         if (blend<1) {
             for (var entry:state.previous.entrySet()) {
                 state.poses.get(entry.getKey()).transition(entry.getValue(),blend*blend*(3-2*blend));
             }
         }
 
-        var gesture=InteractionPose.get(entity);
         var hand=state.poses.getOrDefault("RightArm",state.poses.get("rightarm"));
         var headPose=state.poses.getOrDefault("Head",state.poses.get("head"));
         if (hand!=null) hand.rotX-=gesture.arm();
@@ -274,15 +288,10 @@ public final class BedrockEntityRenderer {
             headPose.posY-=16*gesture.pet().drop();
         }
         var occupied=dev.byakushiki.avatar.client.HandLink.occupied(entity);
-        boolean resting=entity.isAlive() && entity.isOnGround() && !entity.hasVehicle()
-                && entity.getPose()==net.minecraft.entity.EntityPose.STANDING
-                && !entity.isUsingItem() && !entity.handSwinging && occupied==null
-                && gesture==InteractionPose.NONE && state.manual.isEmpty() && overlayAnim.isEmpty()
-                && (mainAnimName.isEmpty() || mainAnimName.equals("idle"));
-        float walk=entity.limbAnimator.getSpeed(tickDelta)*3;
-        var idle=state.idle.sample(nowSec,resting ? 1-Math.max(0,walk-.12f)/.88f : 0,mainAnimName.equals("idle"),
-                !resting ? "действие или смена позы" : expressionId!=0 || !mood.isEmpty() && !mood.equals("neutral") ? "эмоция" : null,
-                !entity.getMainHandStack().isEmpty() || !entity.getOffHandStack().isEmpty());
+        boolean free=plan.free(entity.isUsingItem() || entity.handSwinging || occupied!=null || gesture!=InteractionPose.NONE);
+        var idle=state.idle.sample(nowSec,free ? plan.restWeight(walk) : 0,!mainAnimName.isEmpty(),
+                !free ? "действие или смена позы" : expressionId!=0 || !mood.isEmpty() && !mood.equals("neutral") ? "эмоция" : null,
+                !entity.getMainHandStack().isEmpty() || !entity.getOffHandStack().isEmpty(),free);
         dev.byakushiki.avatar.client.HandLink.begin(entity,matrices);
         // Render geometry tree
         matrices.push();
@@ -301,8 +310,10 @@ public final class BedrockEntityRenderer {
         }
 
         matrices.pop();
-        renderHand(entity,Arm.RIGHT,hands,matrices,vertexConsumers,light,overlay);
-        renderHand(entity,Arm.LEFT,hands,matrices,vertexConsumers,light,overlay);
+        if (!paired) {
+            renderHand(entity,Arm.RIGHT,hands,matrices,vertexConsumers,light,overlay);
+            renderHand(entity,Arm.LEFT,hands,matrices,vertexConsumers,light,overlay);
+        }
     }
 
     private static BedrockModelData.BoneDef child(BedrockModelData.BoneDef bone,String name) {
@@ -345,7 +356,7 @@ public final class BedrockEntityRenderer {
         float relPz = bone.pivotZ - parentPivotZ;
         matrices.translate(relPx, relPy, relPz);
         if (idle!=IdleMotion.Pose.REST)
-            idleParents=idle.apply(matrices,HandAnchors.key(bone.name),idleParents,0,0,0);
+            idleParents=idle.apply(matrices,HandAnchors.key(bone.name),idleParents,0,0,0,bone.pivotY);
 
         if (pose != null) {
             if (pose.posX != 0 || pose.posY != 0 || pose.posZ != 0) {
@@ -502,6 +513,18 @@ public final class BedrockEntityRenderer {
                                        MolangEvaluator.Context ctx,
                                        Map<String, BonePose> poses,
                                        boolean additiveOverlay) {
+        applyAnimation(anim,ctx,poses,additiveOverlay,1);
+    }
+
+    private static void applyDialogue(BedrockAsset model,AnimRuntimeState state,String name,double elapsed,float weight) {
+        if (name.isEmpty() || weight<=0) return;
+        var anim=model.animations.get(name);
+        state.molang.animTime=computeAnimTime(anim,elapsed);
+        applyAnimation(anim,state.molang,state.poses,true,weight);
+    }
+
+    private static void applyAnimation(BedrockModelData.AnimationDef anim, MolangEvaluator.Context ctx,
+                                       Map<String,BonePose> poses,boolean additiveOverlay,float weight) {
         float t = (float) ctx.animTime;
         float[] tmp = new float[3];
         for (BedrockModelData.TimedScript script : anim.scripts) {
@@ -516,9 +539,9 @@ public final class BedrockEntityRenderer {
             if (ba.position != null) {
                 sampleChannel(ba.position, t, ctx, tmp);
                 if (additiveOverlay) {
-                    pose.posX += tmp[0];
-                    pose.posY += tmp[1];
-                    pose.posZ += tmp[2];
+                    pose.posX += weight*tmp[0];
+                    pose.posY += weight*tmp[1];
+                    pose.posZ += weight*tmp[2];
                 } else {
                     pose.posX = tmp[0];
                     pose.posY = tmp[1];
@@ -527,15 +550,15 @@ public final class BedrockEntityRenderer {
             }
             if (ba.rotation != null) {
                 sampleChannel(ba.rotation, t, ctx, tmp);
-                pose.rotX += tmp[0];
-                pose.rotY += tmp[1];
-                pose.rotZ += tmp[2];
+                pose.rotX += weight*tmp[0];
+                pose.rotY += weight*tmp[1];
+                pose.rotZ += weight*tmp[2];
             }
             if (ba.scale != null) {
                 sampleChannel(ba.scale, t, ctx, tmp);
-                pose.scaleX *= tmp[0];
-                pose.scaleY *= tmp[1];
-                pose.scaleZ *= tmp[2];
+                pose.scaleX *= weight==1 ? tmp[0] : MathHelper.lerp(weight,1,tmp[0]);
+                pose.scaleY *= weight==1 ? tmp[1] : MathHelper.lerp(weight,1,tmp[1]);
+                pose.scaleZ *= weight==1 ? tmp[2] : MathHelper.lerp(weight,1,tmp[2]);
             }
         }
     }
@@ -600,70 +623,6 @@ public final class BedrockEntityRenderer {
                 + (-p0 + p2) * t
                 + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2
                 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
-    }
-
-    private static String selectMainAnimation(AbstractClientPlayerEntity entity, BedrockAsset model, String customPose) {
-        List<String> candidates = new ArrayList<>();
-        double dx = entity.getX() - entity.prevX;
-        double dz = entity.getZ() - entity.prevZ;
-        double horizSpeed = Math.sqrt(dx * dx + dz * dz) * 20.0;
-        double vertSpeed = (entity.getY() - entity.prevY) * 20.0;
-
-        if (!entity.isAlive()) {
-            candidates.add("death");
-        } else if (entity.isSleeping()) {
-            candidates.add("sleep");
-        } else if (entity.hasVehicle()) {
-            candidates.add("ride");
-            candidates.add("sit");
-        } else if (entity.isClimbing()) {
-            if (vertSpeed > 0.4) candidates.add("ladder_up");
-            else if (vertSpeed < -0.4) candidates.add("ladder_down");
-            else candidates.add("ladder_stillness");
-            candidates.add("climb");
-            candidates.add("climbing");
-        } else if (entity.isSwimming()) {
-            candidates.add("swim");
-        } else if (entity.isTouchingWater()) {
-            candidates.add("swim_stand");
-            candidates.add("swim");
-        } else if (!entity.isOnGround() && entity.fallDistance > 0.7f) {
-            candidates.add("jump");
-            candidates.add("fly");
-        } else if (entity.isInSneakingPose() || entity.isSneaking()) {
-            if (horizSpeed > 0.15) candidates.add("sneaking");
-            candidates.add("sneak");
-        } else if (entity.isSprinting() || horizSpeed > 4.6) {
-            candidates.add("run");
-            candidates.add("walk");
-        } else if (horizSpeed > 0.15) {
-            candidates.add("walk");
-        } else if (customPose != null && !customPose.isBlank()) {
-            candidates.add(customPose);
-        }
-        if (entity.isSneaking()) candidates.add("crouch");
-        candidates.add("idle");
-
-        for (String name : candidates) {
-            if (model.animations.containsKey(name)) {
-                return name;
-            }
-        }
-        return "";
-    }
-
-    private static String selectOverlayAnimation(AbstractClientPlayerEntity entity, BedrockAsset model) {
-        if (entity.hurtTime > 0 && model.animations.containsKey("attacked")) {
-            return "attacked";
-        }
-        if (entity.handSwingProgress > 0.0f && model.animations.containsKey("swing_hand")) {
-            return "swing_hand";
-        }
-        if (entity.isUsingItem()) {
-            String key = entity.getActiveHand() == net.minecraft.util.Hand.OFF_HAND ? "use_offhand" : "use_mainhand";
-            if (model.animations.containsKey(key)) return key;
-        }
-        return "";
     }
 
     private static void applyHandPose(AbstractClientPlayerEntity entity,Map<String,BonePose> poses,Arm side,float delta) {

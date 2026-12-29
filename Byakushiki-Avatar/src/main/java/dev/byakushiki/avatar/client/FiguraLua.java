@@ -47,6 +47,9 @@ final class FiguraLua {
     record Equipment(Item main,Item off,boolean using,boolean activeOff,boolean leftHanded) {
         static final Item EMPTY=new Item("minecraft:air","NONE",false);
         static final Equipment NONE=new Equipment(EMPTY,new Item("minecraft:air","NONE",true),false,false,false);
+        static Equipment empty(boolean leftHanded) {
+            return leftHanded ? new Equipment(NONE.main,NONE.off,false,false,true) : NONE;
+        }
     }
 
     static final class Frame {
@@ -68,6 +71,7 @@ final class FiguraLua {
         boolean leftBusy,rightBusy;
         float nod,tilt,earDrop;
         IdleMotion.Pose idle=IdleMotion.Pose.REST;
+        StrideMotion stride;
         private int budget = 8192;
 
         Frame(String model,String pose, Map<String,Point> rotations) {

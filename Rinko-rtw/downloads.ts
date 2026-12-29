@@ -1,7 +1,7 @@
 import { desktopButton, embeddedInstaller } from './desktop';
 import { getLocale } from '@rintawa/bridge';
 import { msg, put, t } from './i18n';
-import { listReleases, origins, type Offer } from './releases';
+import { importUpdate, listReleases, readUpdate, origins, type Offer, type Update } from './releases';
 import { setupInstaller } from './install';
 import { encodeBytes, type Client, type AssetRef } from '@rintawa/bridge';
 
@@ -45,6 +45,31 @@ export function setupDownloads(client: Client) {
   const meter = document.getElementById('download-progress') as HTMLProgressElement;
   const check = document.getElementById('check-releases') as HTMLButtonElement;
   const message = document.getElementById('release-note')!;
+  const updates=document.getElementById('updates')!;
+  const badge=document.getElementById('update-badge')!;
+  const status=document.getElementById('update-status')!;
+  const outcome=document.getElementById('update-result')!;
+  const checkUpdates=document.querySelector<HTMLButtonElement>('#check-updates')!;
+  const importButton=document.querySelector<HTMLButtonElement>('#import-update')!;
+  const saveUpdate=document.querySelector<HTMLButtonElement>('#save-update')!;
+  const current=document.documentElement.dataset.version ?? '';
+  badge.textContent=current;
+  updates.hidden=false;
+  let available:Update[]=[];
+  let imported='';
+  function showUpdates(items:Update[]) {
+    available=items;
+    const next=items.find(item=>item.kind==='panel');
+    const desktop=items.filter(item=>item.kind!=='panel').map(item=>
+      (item.kind==='windows'?'Windows':'Linux')+' '+item.version).join(', ');
+    updates.toggleAttribute('data-new',items.length>0);
+    badge.textContent=next ? current+' → '+next.version : current;
+    importButton.hidden=!next || next.digest===imported;
+    saveUpdate.hidden=!next;
+    put(status,()=>[next?t('availablePanel',{version:next.version}):t('noPanelUpdate'),
+      desktop?t('availableSetup',{versions:desktop}):''].filter(Boolean).join(' '));
+    if (!next || next.digest!==imported) put(outcome,'');
+  }
   let versions: Offer[] = [];
   let checkedOnce = false, selected = '', retryAt = 0;
   let checking = false, pendingAccess = 0;
@@ -80,6 +105,7 @@ export function setupDownloads(client: Client) {
   function showWarning(code: string) {
     const deadline=retryAt>Date.now() ? retryAt : 0;
     const available = versions.some(v => v.id===0) ? 'fallback' : versions.length ? 'cached' : 'tryLater';
+    put(status,msg('githubOffline'));
     put(message, () => {
       const reason = code!=='release-limit' ? t('githubOffline') : !deadline ? t('limit')
         : t('limitUntil',{time:new Date(deadline).toLocaleTimeString(getLocale(), {hour:'2-digit',minute:'2-digit',second:'2-digit'})});
@@ -95,9 +121,11 @@ export function setupDownloads(client: Client) {
     lock(false);
     check.setAttribute('aria-busy','true');
     put(message, msg('checkingReleases'));
+    put(status,msg('checkingReleases'));
     try {
       const result = await listReleases(client, manual);
       render(result.entries);
+      showUpdates(result.updates);
       retryAt = result.retryAt ?? 0;
       if (result.warning) showWarning(result.warning);
       else put(message, versions.length ? '' : msg('noVersions'));
@@ -105,6 +133,8 @@ export function setupDownloads(client: Client) {
       const code = error instanceof Error ? error.message : '';
       if (code === 'permission-required') {
         render([]);
+        showUpdates([]);
+        put(status, msg('allowGithub'));
         put(message, msg('allowGithub'));
         if (manual && !retry) {
           pendingAccess = Date.now() + 60000;
@@ -113,7 +143,10 @@ export function setupDownloads(client: Client) {
           }).catch(() => { pendingAccess = 0; put(message, msg('noGithub')); });
         }
       } else {
-        if (code === 'release-forbidden') put(message, msg('listDenied'));
+        if (code === 'release-forbidden') {
+          put(status,msg('listDenied'));
+          put(message,msg('listDenied'));
+        }
         else showWarning(code);
       }
     } finally {
@@ -122,7 +155,7 @@ export function setupDownloads(client: Client) {
       check.removeAttribute('aria-busy');
     }
   }
-  check.onclick=()=>{ pendingAccess=0; void refresh(true); };
+  checkUpdates.onclick=check.onclick=()=>{ pendingAccess=0; void refresh(true); };
   client.onPermissionsChanged(()=>{
     if (pendingAccess>Date.now()) {
       pendingAccess = 0;
@@ -154,11 +187,52 @@ export function setupDownloads(client: Client) {
   }
   function lock(value:boolean) {
     working=value;
-    check.disabled=value || checking;
+    checkUpdates.disabled=importButton.disabled=saveUpdate.disabled=check.disabled=value || checking;
     save.disabled=launch.disabled=platform.disabled=value||checking;
     picker.disabled=value||checking||!versions.length;
     installer?.enable(!picker.disabled);
   }
+  function remote(item:Update):Download {
+    return {...item,read:progress=>readUpdate(client,item,progress)};
+  }
+  async function saveAsset(file:Download,name:string,progress:(percent:number)=>void,ready:()=>void) {
+    const reference=prepared.get(file.digest) ?? await prepare(client,file,progress);
+    prepared.set(file.digest,reference);
+    ready();
+    await client.request('ui.asset-download',{reference,name});
+    for (;;) {
+      const {status}=await client.request('ui.asset-download-status') as {status:string};
+      if (status==='ready' || status==='idle') return status;
+      if (status!=='pending') { prepared.delete(file.digest); throw Error('save-failed'); }
+      await new Promise(resolve=>setTimeout(resolve,250));
+    }
+  }
+  async function updatePanel(asFile:boolean) {
+    const item=available.find(u=>u.kind==='panel');
+    if (!item || working || checking) return;
+    lock(true);
+    put(outcome,msg('preparing'));
+    try {
+      if (asFile) {
+        const state=await saveAsset(remote(item),'Rinko-'+item.version+'.rtw',()=>{},()=>put(outcome,msg('confirmSave')));
+        put(outcome,msg(state==='ready'?'savedUpdate':'downloadCancelled'));
+      } else {
+        await importUpdate(client,item);
+        imported=item.digest;
+        importButton.hidden=true;
+        put(outcome,msg('importedUpdate',{version:item.version}));
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message==='import-permission') {
+        put(outcome,msg('importPermission'));
+        await client.request('ui.request-permissions',{
+          componentId:'backend',runtime:['artifact-import'],httpOrigins:[],secretRead:[],
+        }).catch(()=>{});
+      } else put(outcome,msg('updateFailed'));
+    } finally { lock(false); }
+  }
+  importButton.onclick=()=>void updatePanel(false);
+  saveUpdate.onclick=()=>void updatePanel(true);
   async function download() {
     if(working || checking)return;
     installer?.reset();
@@ -171,30 +245,27 @@ export function setupDownloads(client: Client) {
     put(label, msg('preparing'));
     meter.hidden = false;
     meter.value = 0;
-    let key = '';
+    const latest=available.find(item=>item.kind===(linux?'linux':'windows'));
     try {
-      const file: Download = await embeddedInstaller(linux);
-      key = file.digest;
-      const reference = prepared.get(key) ?? await prepare(client, file, n => { meter.value = n; });
-      prepared.set(key,reference);
-      meter.hidden = true;
-      put(label, msg('confirmSave'));
-      await client.request('ui.asset-download', {reference, name});
-      for (;;) {
-        const {status} = await client.request('ui.asset-download-status') as {status: string};
-        if (status === 'pending') {
-          await new Promise(resolve => setTimeout(resolve, 250));
-          continue;
+      let file:Download;
+      let fallback=false;
+      if (latest) {
+        try {
+          const data=await readUpdate(client,latest,n=>{meter.value=n;});
+          file={...latest,read:async()=>data};
+        } catch {
+          fallback=true;
+          file=await embeddedInstaller(linux);
         }
-        if (status === 'idle') put(label, msg('downloadCancelled'));
-        else if (status === 'ready') {
-          label.dataset.state='saved';
-          put(label, msg(linux?'savedLinux':'savedWindows',{name}));
-        } else {
-          prepared.delete(key);
-          put(label, msg('saveCancelled'));
-        }
-        break;
+      } else file=await embeddedInstaller(linux);
+      const result=await saveAsset(file,name,n=>{meter.value=n;},()=>{
+        meter.hidden=true;
+        put(label,msg('confirmSave'));
+      });
+      if (result==='idle') put(label,msg('downloadCancelled'));
+      else {
+        label.dataset.state='saved';
+        put(label,()=> (fallback?t('embeddedFallback')+' ':'')+t(linux?'savedLinux':'savedWindows',{name}));
       }
     } catch (error) {
       label.dataset.state = 'error';
@@ -213,5 +284,6 @@ export function setupDownloads(client: Client) {
     }
   }
   save.onclick=()=>void download();
+  void refresh(false);
   return show;
 }

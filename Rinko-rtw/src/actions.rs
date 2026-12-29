@@ -44,14 +44,13 @@ struct Binding {
 }
 
 impl Binding {
-    // Two open panels periodically renew the same grant with different local IDs.
-    // Keep outstanding operations scoped to the original live grant.
+    // The approval ID is the Minecraft chat session. Reconnecting creates a new owner.
     fn same_grant(&self, port: u16, next: &Approval, now: u64) -> bool {
         #[cfg(feature = "dev")]
         if self.approval.actor_id != next.actor_id {
             return false;
         }
-        now < self.expires && self.port == port
+        now < self.expires && self.port == port && self.approval.id == next.id
             && self.approval.conversation == next.conversation
             && self.approval.bot == next.bot
             && self.approval.player == next.player
@@ -121,6 +120,7 @@ impl Actions {
         &mut self,
         port: u16,
         approval: Option<Approval>,
+        clear_id: Option<&str>,
     ) -> Result<Value, &'static str> {
         if let Some(approval) = approval {
             let now = host::monotonic_millis().map_err(|_| "unavailable")?;
@@ -163,7 +163,9 @@ impl Actions {
                 port,
                 expires: now.saturating_add(90_000),
             });
-        } else {
+        } else if self.binding.as_ref().is_some_and(|binding| {
+            binding.port == port && clear_id == Some(binding.approval.id.as_str())
+        }) {
             self.binding = None;
             self.last = None;
             self.operations.clear();
@@ -305,7 +307,7 @@ impl Actions {
             _ => return Err("tool-binding-changed"),
         };
         let body =
-            json!({"name": name.as_deref().unwrap_or("get_bot_state"), "arguments": arguments})
+            json!({"sessionId": approval.id, "name": name.as_deref().unwrap_or("get_bot_state"), "arguments": arguments})
                 .to_string();
         let request = http_request::start_with_timeout(
             &http_request::Request {
@@ -439,6 +441,22 @@ fn respond(query: u64, result: Result<Value, &'static str>) {
         Err(code) => json!({"ok": false, "error": {"code": code}}),
     };
     let _ = transport::reply_query(query, Some(reply.to_string().as_bytes()));
+}
+
+#[cfg(test)]
+#[test]
+fn stale_panel_cannot_close_a_replacement_grant() {
+    let approval = |session| serde_json::from_value::<Approval>(json!({
+        "id":session,"conversation":"chat","bot":"bot","player":"Alex","tools":[]
+    })).unwrap();
+    let binding = Binding { approval: approval("new"), port: 8765, expires: 100 };
+    assert!(!binding.same_grant(8765, &approval("old"), 1));
+    assert!(binding.same_grant(8765, &approval("new"), 1));
+    let mut actions = Actions { binding: Some(binding), ..Actions::default() };
+    actions.update(8765, None, Some("old")).unwrap();
+    assert!(actions.binding.is_some());
+    actions.update(8765, None, Some("new")).unwrap();
+    assert!(actions.binding.is_none());
 }
 
 fn id(value: &str) -> bool {

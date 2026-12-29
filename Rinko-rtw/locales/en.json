@@ -86,6 +86,9 @@
   "commandPending": "The /rin entry is unconfirmed. Resending is disabled.",
   "replyPending": "Reply not confirmed. Resending is disabled.",
   "petted": "The player gently pats your head.",
+  "hugCompleted": "You and the player shared a hug.",
+  "hugCancelled": "The hug with the player was interrupted.",
+  "hugDeclined": "You declined the player’s hug.",
   "petRejected": "The player patted your head too roughly. You didn’t like it.",
   "eventsRequired": "Reactions require exactly one External Events component in this world.",
   "responseError": "response error",
@@ -263,5 +266,17 @@
   "differentVersion": "Another version is open. Close it and download the selected version.",
   "savedWindows": "Open {name} in Windows. Minimize the window to reopen it from Rinko.",
   "savedLinux": "In Downloads, run java -jar \"{name}\". You can minimize the window.",
-  "installerFailed": "Could not save the installer. Check permissions and try again."
+  "installerFailed": "Could not save the installer. Check permissions and try again.",
+  "updates": "Rinko updates",
+  "checkUpdates": "Check GitHub",
+  "importUpdate": "Add to library",
+  "saveUpdate": "Save .rtw",
+  "availablePanel": "Panel {version} is available.",
+  "noPanelUpdate": "No newer panel found.",
+  "availableSetup": "New installers for {versions} are available in the mod section.",
+  "importedUpdate": "Panel {version} is in the library. Stop the world and switch Rinko to this version in Packages.",
+  "savedUpdate": "After saving, open Packages and choose Add RTW. Stop the world before switching versions.",
+  "importPermission": "Allow package import and retry, or save the .rtw file.",
+  "updateFailed": "Could not retrieve or import a verified package. Refresh or save the .rtw separately.",
+  "embeddedFallback": "Using the bundled installer."
 }

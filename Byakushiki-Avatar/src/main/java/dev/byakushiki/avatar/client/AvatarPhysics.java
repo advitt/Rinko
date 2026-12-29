@@ -7,7 +7,19 @@ import static dev.byakushiki.avatar.client.PhysicsBindings.*;
 /** Per-entity angular springs. Angles are in model degrees, speeds in blocks/second. */
 final class AvatarPhysics {
     record Input(double time,double x,double y,double z,float bodyYaw,float headYaw,float pitch,
-                 float leftLeg,float rightLeg,boolean crouching,boolean swimming) {}
+                 float leftLeg,float rightLeg,boolean crouching,boolean swimming) {
+        // Model rotations are opposite to the entity's yaw and pitch. Keep the
+        // physical body heading intact so a bow cannot rotate world velocity.
+        Input following(FiguraLua.Frame frame) {
+            var pose=frame.idle;
+            var base=pose.base();
+            var gesture=pose.gesture();
+            float yaw=pose.yaw()+base.waist().yaw()+base.head().yaw()+gesture.waist().yaw()+gesture.head().yaw();
+            float tilt=pose.pitch()+base.waist().pitch()+base.head().pitch()+gesture.waist().pitch()
+                    +gesture.head().pitch()+frame.nod;
+            return new Input(time,x,y,z,bodyYaw,headYaw-yaw,pitch-tilt,leftLeg,rightLeg,crouching,swimming);
+        }
+    }
     private enum Type { HEAD, HAIR, EAR, TAIL, FRONT, BACK, ACCESSORY }
     private static final Limits HEAD = new Limits(-7,7,-9,9,-4,4);
     private static final Limits EAR = new Limits(-16,16,-10,10,-16,16);

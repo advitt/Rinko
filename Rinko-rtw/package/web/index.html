@@ -113,6 +113,16 @@
       <h2 id="activity-title" data-i18n="actions">Bot actions</h2>
       <ul id="operations"></ul>
     </section>
+    <details id="updates" hidden>
+      <summary><span data-i18n="updates">Updates</span><small id="update-badge"></small></summary>
+      <p id="update-status" class="muted" role="status"></p>
+      <div class="update-buttons">
+        <button class="secondary" id="check-updates" type="button" data-i18n="checkUpdates">Check GitHub</button>
+        <button id="import-update" type="button" hidden data-i18n="importUpdate">Add to library</button>
+        <button class="secondary" id="save-update" type="button" hidden data-i18n="saveUpdate">Save .rtw</button>
+      </div>
+      <p id="update-result" class="muted" role="status"></p>
+    </details>
   </main>
   <script type="module" src="./main.js"></script>
 </body>

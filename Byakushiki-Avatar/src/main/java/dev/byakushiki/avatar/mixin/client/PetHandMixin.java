@@ -17,7 +17,8 @@ abstract class PetHandMixin {
                                   net.minecraft.util.Hand hand,float swing,net.minecraft.item.ItemStack stack,float equip,
                                   MatrixStack matrices,VertexConsumerProvider buffers,int light,CallbackInfo ci) {
         var side=hand==net.minecraft.util.Hand.MAIN_HAND?player.getMainArm():player.getMainArm().getOpposite();
-        if (dev.byakushiki.avatar.client.HandLink.occupied(player)==side) ci.cancel();
+        if (dev.byakushiki.avatar.client.HugScreen.hideItems(player)
+                || dev.byakushiki.avatar.client.HandLink.occupied(player)==side) ci.cancel();
     }
 
     @Inject(method="renderItem(FLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/VertexConsumerProvider$Immediate;Lnet/minecraft/client/network/ClientPlayerEntity;I)V",at=@At("HEAD"),cancellable=true)

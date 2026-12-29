@@ -10,9 +10,12 @@ from zipfile import ZipFile
 
 
 def check(extension, template, windows, linux, standalone=None):
-    with ZipFile(template) as world, ZipFile(extension) as panel:
-        assert world.testzip() is None and panel.testzip() is None
-        assert world.read("extensions/minecraft.rtw") == extension.read_bytes()
+    if template is not None:
+        with ZipFile(template) as world:
+            assert world.testzip() is None
+            assert world.read("extensions/minecraft.rtw") == extension.read_bytes()
+    with ZipFile(extension) as panel:
+        assert panel.testzip() is None
         html = panel.read("web/index.html")
         assert b'__SETUP_VERSION__' not in html and b'id="launch-installer"' in html
         assert b'file-access' in panel.read("manifest.toml") and b'id="open-installer"' in html

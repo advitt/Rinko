@@ -86,6 +86,9 @@
   "commandPending": "尚未确认 /rin 记录，已禁用重发。",
   "replyPending": "回复尚未确认，已禁用重发。",
   "petted": "玩家轻轻摸了摸你的头。",
+  "hugCompleted": "你和玩家拥抱了。",
+  "hugCancelled": "拥抱被打断了。",
+  "hugDeclined": "你拒绝了玩家的拥抱。",
   "petRejected": "玩家摸头时太用力了。你不喜欢这样。",
   "eventsRequired": "此世界中必须有且仅有一个 External Events 组件才能启用反应。",
   "responseError": "响应错误",
@@ -263,5 +266,17 @@
   "differentVersion": "其他版本正在运行。请关闭后下载所选版本。",
   "savedWindows": "请在 Windows 中打开 {name} 并最小化窗口。",
   "savedLinux": "在下载目录运行 java -jar \"{name}\"。您可以最小化窗口。",
-  "installerFailed": "无法保存安装程序。请检查权限并重试。"
+  "installerFailed": "无法保存安装程序。请检查权限并重试。",
+  "updates": "Rinko 更新",
+  "checkUpdates": "检查 GitHub",
+  "importUpdate": "添加到库",
+  "saveUpdate": "保存 .rtw",
+  "availablePanel": "可更新到面板 {version}。",
+  "noPanelUpdate": "没有更新的面板。",
+  "availableSetup": "模组区提供新的 {versions} 安装程序。",
+  "importedUpdate": "面板 {version} 已入库。请停止世界，然后在软件包中将 Rinko 切换到此版本。",
+  "savedUpdate": "保存后，在软件包中选择添加 RTW。切换版本前请停止世界。",
+  "importPermission": "请允许导入软件包并重试，或保存 .rtw 文件。",
+  "updateFailed": "无法获取或导入验证通过的软件包。请刷新或单独保存 .rtw。",
+  "embeddedFallback": "正在使用内置安装程序。"
 }

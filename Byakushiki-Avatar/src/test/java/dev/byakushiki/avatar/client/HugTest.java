@@ -19,8 +19,8 @@ public class HugTest {
     }
     private static void atRest(HugMotion.Pose p) {
         for(double value:new double[]{p.weight(),p.near(),p.wrap(),p.follow(),p.squeeze(),p.blink(),p.pitch(),
-                p.yaw(),p.roll(),p.lean(),p.step(),p.breath(),p.first(),p.second(),p.give(),p.track(),p.eye(),p.rise(),
-                p.fold(1),p.fold(-1),p.shoulder(1),p.shoulder(-1),p.bend(),p.turn()})
+                p.yaw(),p.roll(),p.lean(),p.breath(),p.first(),p.second(),p.give(),p.track(),p.eye(),p.rise(),
+                p.fold(1),p.fold(-1),p.shoulder(1),p.shoulder(-1),p.bend(),p.turn(),p.pat(),p.sway()})
             assertEquals(0,value,1e-6);
     }
     @Test public void randomHugsUseAllThreePosesWithoutImmediateRepeats() {
@@ -64,6 +64,20 @@ public class HugTest {
         var leaving=frame(4.36,4,m);
         assertTrue(leaving.squeeze()<leaving.first());
         assertTrue(leaving.first()<leaving.weight());
+    }
+
+    @Test public void settleIntoTheEmbracePatTwiceAndNodOnRelease() {
+        for (var variant:HugMotion.Variant.values()) {
+            var m=HugMotion.Size.DEFAULT;
+            assertTrue(frame(4.32,-1,m,variant).pat()>.96);
+            assertTrue(frame(5.19,-1,m,variant).squeeze()>frame(4.71,-1,m,variant).squeeze());
+            assertEquals(0,frame(4.62,-1,m,variant).pat(),.001);
+            assertTrue(frame(4.91,-1,m,variant).pat()>.6);
+            assertTrue(frame(3.42,-1,m,variant).sway()<0);
+            assertTrue(frame(4.50,-1,m,variant).sway()>0);
+            assertTrue(frame(7.26,-1,m,variant).pitch()<-4);
+            assertEquals(0,frame(7.26,-1,m,variant).pat(),0);
+        }
     }
 
     @Test public void shouldersLeadTheWrapAndRelaxAfterContact() {
@@ -152,10 +166,9 @@ public class HugTest {
             double previous=start.z;
             for(int i=0;i<165;i++) {
                 var p=HugMotion.sample(i/60d,-1,size,1.62,start.z,style);
-                var body=p.place(start,FORWARD,RIGHT);
-                assertTrue(body.z<=previous+.0001);
-                assertTrue(Math.abs(p.step())<.05);
-                previous=body.z;
+                var gap=start.subtract(p.camera(Vec3d.ZERO,Vec3d.ZERO,start,FORWARD,RIGHT));
+                assertTrue(gap.z<=previous+.0001);
+                previous=gap.z;
             }
         }
     }
@@ -215,7 +228,8 @@ public class HugTest {
             Vec3d previous=null;
             for(int i=0;i<=180;i++) {
                 var p=frame(i/60d,-1,HugMotion.Size.DEFAULT,variant);
-                var body=p.place(forward.multiply(2.6),forward,right);
+                var partner=forward.multiply(2.6);
+                var body=partner.subtract(p.camera(Vec3d.ZERO,Vec3d.ZERO,partner,forward,right));
                 var target=body.add(right.multiply(sign*.31)).add(0,-.34,0);
                 var arm=hand.solve(target,yaw,0,sign,1f/60,surface,false,p);
                 assertTrue(arm.length()<=1.15);
@@ -233,9 +247,10 @@ public class HugTest {
             var prior=frame(0,-1,m);
             for(int i=1;i<=520;i++) {
                 var p=frame(i/60d,-1,m);
-                var a=p.place(FORWARD.multiply(2.6),FORWARD,RIGHT);
-                assertTrue(a.z>radius+.22);
-                assertTrue(a.distanceTo(prior.place(FORWARD.multiply(2.6),FORWARD,RIGHT))<.055);
+                var bot=FORWARD.multiply(2.6);
+                var eye=p.camera(Vec3d.ZERO,Vec3d.ZERO,bot,FORWARD,RIGHT);
+                assertTrue(bot.z-eye.z>radius+.22);
+                assertTrue(eye.distanceTo(prior.camera(Vec3d.ZERO,Vec3d.ZERO,bot,FORWARD,RIGHT))<.055);
                 assertTrue(Math.abs(p.eye()-prior.eye())<.015);
                 assertTrue(Math.abs(p.yaw()-prior.yaw())<1.6);
                 prior=p;

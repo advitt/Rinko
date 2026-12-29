@@ -1,5 +1,6 @@
 package dev.rinko;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -16,25 +17,48 @@ public final class Conversation {
     private volatile long lastSeen;
     private volatile int pending;
     private boolean timed;
-    private Gesture gesture;
-    private long gestureTime;
+    private record Observation(Gesture gesture,long time) {}
+    private final ArrayDeque<Observation> gestures=new ArrayDeque<>();
+    private static final long GESTURE_TTL=15_000_000_000L;
+
+    private void expire(long now) {
+        while (!gestures.isEmpty() && now-gestures.getFirst().time()>=GESTURE_TTL) gestures.removeFirst();
+    }
+
+    private void remember(Gesture event,long now) {
+        expire(now);
+        if (gestures.size()>=32) gestures.removeFirst();
+        gestures.addLast(new Observation(event,now));
+    }
 
     void gesture(UUID botId,String kind,long now) {
         if (!connected || !("petted".equals(kind) || "petting_rejected".equals(kind))) return;
-        gesture=new Gesture(UUID.randomUUID(),botId,conversation,kind,null,null,null);
-        gestureTime=now;
+        remember(new Gesture(UUID.randomUUID(),botId,conversation,kind,null,null,null),now);
     }
 
     public void contact(UUID botId,String zone,String type,String result,long now) {
         if(!connected || !"pair".equals(zone) || !"hug".equals(type)
-                || !result.matches("declined|completed|cancelled")) return;
-        gesture=new Gesture(UUID.randomUUID(),botId,conversation,"contact",zone,type,result);
-        gestureTime=now;
+                || result==null || !result.matches("declined|completed|cancelled")) return;
+        remember(new Gesture(UUID.randomUUID(),botId,conversation,"contact",zone,type,result),now);
     }
 
     Gesture recentGesture(UUID botId,long now) {
-        return connected && gesture!=null && gesture.botId().equals(botId)
-                && now-gestureTime<15_000_000_000L ? gesture:null;
+        if (!connected) return null;
+        expire(now);
+        for (var item:gestures.reversed()) if (item.gesture.botId().equals(botId)) return item.gesture;
+        return null;
+    }
+
+    Gesture nextGesture(UUID botId,UUID ack,long now) {
+        if (!connected) return null;
+        expire(now);
+        for (var it=gestures.iterator();it.hasNext();) {
+            var event=it.next().gesture();
+            if (!event.botId().equals(botId)) continue;
+            if (!event.id().equals(ack)) return event;
+            it.remove();
+        }
+        return null;
     }
     private volatile boolean connected;
     private volatile boolean enabled;
@@ -54,7 +78,7 @@ public final class Conversation {
         world=null;
         pending=0;
         timed=false;
-        gesture=null;
+        gestures.clear();
         lines.clear();
         view=List.of();
     }
@@ -69,7 +93,7 @@ public final class Conversation {
         if (!id.equals(conversation) || !java.util.Objects.equals(worldId,world)) reset(true);
         world=worldId;
         conversation=id;
-        gesture=null;
+        gestures.clear();
         heartbeat(now,count);
         timed=true;
         connected=true;

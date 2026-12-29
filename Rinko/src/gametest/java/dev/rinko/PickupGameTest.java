@@ -36,6 +36,73 @@ public class PickupGameTest implements FabricGameTest {
             for (int z = 0; z < 6; z++) test.setBlockState(x, 0, z, Blocks.STONE);
     }
 
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "sessionJobs", tickLimit = 60)
+    public void sessionJobs(TestContext test) {
+        floor(test);
+        var world=test.getWorld();
+        var server=world.getServer();
+        var start=test.getAbsolute(new Vec3d(3.5,1,3.5));
+        String name=uniqueName(), leader=uniqueName();
+        var bot=BotManager.spawnBot(server,world,start,0,0,name).bot();
+        // Vanilla's test-mock-player contains hyphens, which are invalid in bridge player names.
+        var profile=new com.mojang.authlib.GameProfile(UUID.randomUUID(),leader);
+        var data=net.minecraft.server.network.ConnectedClientData.createDefault(profile,false);
+        var player=new net.minecraft.server.network.ServerPlayerEntity(server,world,profile,data.syncedOptions());
+        var connection=new net.minecraft.network.ClientConnection(net.minecraft.network.NetworkSide.SERVERBOUND);
+        var channel=new io.netty.channel.embedded.EmbeddedChannel(connection);
+        server.getPlayerManager().onPlayerConnect(connection,player,data);
+        player.refreshPositionAndAngles(start.add(2,0,0),0,0);
+        test.runAtTick(5,()->{
+            var box=new ChatMailbox();
+            var route=new ChatMailbox.Route(UUID.randomUUID(),UUID.randomUUID(),bot.getUuid(),"Rin");
+            var follow=new JsonObject();
+            follow.addProperty("name","follow_player");
+            var args=new JsonObject();
+            args.addProperty("player",leader);
+            args.addProperty("botId",bot.getUuid().toString());
+            follow.add("arguments",args);
+            var close=new JsonObject();
+            close.addProperty("closeSession",true);
+            try {
+                box.open(route,UUID.randomUUID(),0);
+                for (String mode:new String[]{"follow","side"}) {
+                    args.addProperty("operationId",UUID.randomUUID().toString());
+                    args.addProperty("mode",mode);
+                    var response=box.toolRequest(follow,true,leader,1);
+                    test.assertTrue(response.toString().contains("running"),response.toString());
+                }
+                box.close(); // No status call has reached the game.
+                test.assertTrue(!BotJob.busy(bot),"unreported follow survived chat stop");
+                var result=new Gson().toJsonTree(box.toolRequest(close,true,leader,2)).getAsJsonObject();
+                var jobs=result.getAsJsonArray("operations");
+                test.assertTrue(jobs.size()==2 && jobs.asList().stream().allMatch(job ->
+                        job.getAsJsonObject().get("state").getAsString().equals("cancelled")),result.toString());
+                test.assertTrue(box.toolRequest(follow,true,leader,3).toString().contains("stale-session"),"late action");
+                box.open(route,UUID.randomUUID(),4);
+                args.addProperty("operationId",UUID.randomUUID().toString());
+                test.assertTrue(box.toolRequest(follow,true,leader,5).toString().contains("running"),"restart failed");
+                bot.getTungstenContext().stopAllTasks();
+                var independent=BotJob.follow(leader);
+                test.assertTrue(independent.start(bot,ignored->{}),"independent task");
+                box.toolRequest(close,true,leader,6);
+                box.close();
+                test.assertTrue(independent.active(),"stop cancelled a replacement task");
+                independent.cancel();
+                box.open(route,UUID.randomUUID(),7);
+                args.addProperty("operationId",UUID.randomUUID().toString());
+                test.assertTrue(box.toolRequest(follow,true,leader,8).toString().contains("running"),"restart after close");
+                box.tick(ChatMailbox.LEASE+7);
+                test.assertTrue(!BotJob.busy(bot),"expired session kept running");
+            } finally {
+                box.close();
+                BotManager.despawnBot(name);
+                server.getPlayerManager().remove(player);
+                channel.finishAndReleaseAll();
+            }
+            test.complete();
+        });
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "noticeBehind", tickLimit = 60)
     public void noticeBehind(TestContext test) {
         floor(test);

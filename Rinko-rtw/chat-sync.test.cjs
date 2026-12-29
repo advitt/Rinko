@@ -110,6 +110,8 @@ async function test() {
     assert.equal(runs[0].config.context[1].required,true);
     assert.equal(runs[0].request.trigger.kind,'continue');
     assert.equal(runs[0].request.minecraftReaction,'rin-actor');
+    assert.equal(sent.at(-2).contacts,true);
+    assert.equal(sent[0].contacts,false);
     await sync.start({...link,actorId:'someone-else'});
     await tick();
     await sync.stop();
@@ -117,6 +119,24 @@ async function test() {
     assert.equal(sent.at(-2).cue,undefined);
     assert.notEqual(sent.at(-2).sessionId,sent[4].sessionId);
     assert.equal(sync.reactionsEnabled,true);
+    for(const result of ['completed','declined','cancelled']) {
+      gesture={id:crypto.randomUUID(),source:'minecraft',botId:'Rin',conversationId:'dialog',
+        kind:'contact',zone:'pair',type:'hug',result};
+      await sync.start({...link,reactions:true});
+      const before=runs.length;
+      await tick();
+      await tick();
+      await sync.stop();
+      assert.equal(runs.length,before+1);
+      const event=events.at(-2).event;
+      assert.equal(event.type,'minecraft.contact');
+      assert.equal(event.recipient,'rin-actor');
+      assert.equal(event.payload.zone,'pair');
+      assert.equal(event.payload.type,'hug');
+      assert.equal(event.payload.result,result);
+      assert.ok(event.payload.description);
+    }
+    gesture=undefined;
     sync.reactionsEnabled=false;
     await sync.start(link);
     await sync.stop();
@@ -126,6 +146,8 @@ async function test() {
     await reopened.start(link);
     await reopened.stop();
     assert.equal((await createChatSync(client,()=>{})).reactionsEnabled,true);
+
+    await checkDelivery(client,()=>timer());
 
     // A saved execution with no recoverable handle must be skippable before
     // reconnecting. Never re-run it or acknowledge a different queue entry.
@@ -191,5 +213,112 @@ async function test() {
     offlineState={...oldState,run:JSON.stringify({operation:'existing'})};
     assert.equal((await createChatSync(recoveryClient,()=>{})).pendingChat(8765,'server-a'),undefined);
   } finally { global.setTimeout=original; }
+}
+async function checkDelivery(base,tick) {
+  const id=()=>crypto.randomUUID();
+  const link={conversation:id(),player:'Alex',botId:id(),actorId:id(),port:8765,serverId:id()};
+  const operation='a'.repeat(43);
+  const reply=value=>[new TextEncoder().encode(JSON.stringify(value))];
+  const ok=value=>reply({ok:true,value});
+  let state={},allocated,entries=[],executions=0,failAck=false,failPart=false,stale=false,pages=0;
+  const queue=[],sent=[],acks=[],errors=[];
+  let saving,resume;
+  const client={...base,
+    getState:async()=>state,
+    setState:async next=>{
+      state=next;
+      if (saving && next.inboxHead===queue[0]?.id && next.inboxHead) {
+        saving();
+        await new Promise(resolve=>{resume=resolve});
+      }
+    },
+    queryPeer:(name,data)=>client.query(name,data),
+    async query(_,data) {
+      const a=JSON.parse(new TextDecoder().decode(data));
+      if (a.chat) {
+        if(a.chat.role==='assistant') sent.push(a.chat);
+        if(failPart && a.chat.speech?.index===1) {
+          failPart=false;
+          return reply({error:'unreachable'});
+        }
+        return reply({delivered:true});
+      }
+      if(a.clear_inbox) return reply({cleared:true});
+      if(a.inbox) {
+        if(stale) return reply({error:'stale-session'});
+        const head=a.inbox_binding.head;
+        if(head) {
+          assert.equal(state.inboxHead,head);
+          assert.equal(state.receipt,undefined);
+          acks.push(head);
+          if(queue[0]?.id===head) queue.shift();
+          if(failAck) {failAck=false; throw Error('lost ACK response')}
+        }
+        return reply({messages:queue});
+      }
+      switch(a.method) {
+        case 'recent': return ok({conversation:{title:'Test',lastEntryId:'tail',revision:'1'}});
+        case 'get-roles': return ok({playerId:'alex'});
+        case 'get-actors': return ok({items:[{actorId:'alex',name:'Alex'}]});
+        case 'allocate': return ok(allocated=[id(),id()]);
+        case 'begin-attributed-append': return ok({status:'pending',operation,itemIds:allocated});
+        case 'get-execution': return ok({profileId:id(),inputSchema:'test',config:{}});
+        case 'begin': executions++; return ok({status:'pending',operation:a.operation,deadlineMillis:1000});
+        case 'status': return ok(a.operation===operation
+          ? {status:'committed',itemIds:allocated} : {status:'completed',progress:[],next:null,result:null,error:null});
+        case 'release': return ok({});
+        case 'get-message': return ok({expression:{emotion:'fear',intensity:.5}});
+        case 'page': pages++; return ok({items:entries});
+        default: throw Error(a.method);
+      }
+    }
+  };
+  let disconnected=0;
+  const sync=await createChatSync(client,s=>{if(s) errors.push(s)},()=>disconnected++);
+  await sync.start(link);
+  const first=id(),second=id();
+  queue.push({id:first,text:'one'},{id:second,text:'two'});
+  failAck=true;
+  await tick();
+  await sync.stop();
+  assert.deepEqual(acks,[first,first]);
+  assert.deepEqual(queue.map(p=>p.id),[second]);
+  assert.equal(executions,1);
+  await sync.start(link);
+  const saved=new Promise(resolve=>{saving=resolve});
+  const polling=tick();
+  await Promise.race([saved,polling.then(()=>{throw Error(errors.join(' '))})]);
+  const stopping=sync.stop();
+  assert.equal(queue.length,1);
+  resume();
+  await Promise.all([polling,stopping]);
+  assert.equal(queue.length,0);
+  assert.equal(executions,2);
+  assert.equal(acks.at(-1),second);
+  saving=undefined;
+  await sync.start(link);
+  const text='я'.repeat(19999)+'🙂 конец';
+  entries=[{entryId:id(),messageId:id(),attribution:{actorId:link.actorId,name:'Rin'},
+    message:{role:'assistant',revision:'1',text}}];
+  failPart=true;
+  await tick();
+  assert.equal(state.cursor,'tail');
+  await tick();
+  assert.equal(state.cursor,entries[0].entryId,JSON.stringify([errors,sent.length]));
+  assert.equal(sent[0].messageId,sent[2].messageId);
+  assert.equal(sent[1].messageId,sent[3].messageId);
+  const parts=sent.slice(2);
+  assert.equal(parts.map(p=>p.text).join(''),text);
+  assert.ok(parts.every(p=>p.text.isWellFormed()));
+  for (const [index,p] of parts.entries()) {
+    assert.deepEqual(p.speech,{id:entries[0].messageId,index,count:parts.length,length:text.length});
+    assert.equal(p.cue?.emotion,index===0?'fear':undefined);
+  }
+  const before=pages;
+  stale=true;
+  await tick();
+  assert.equal(pages,before);
+  assert.equal(disconnected,1);
+  await sync.stop();
 }
 test().then(()=>console.log('Rintawa sync OK'));

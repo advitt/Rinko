@@ -86,6 +86,9 @@
   "commandPending": "Registro de /rin não confirmado. Reenvio desativado.",
   "replyPending": "Resposta não confirmada. Reenvio desativado.",
   "petted": "O jogador faz carinho na sua cabeça.",
+  "hugCompleted": "Você e o jogador se abraçaram.",
+  "hugCancelled": "O abraço foi interrompido.",
+  "hugDeclined": "Você recusou o abraço do jogador.",
   "petRejected": "O jogador fez carinho na sua cabeça com força demais. Você não gostou.",
   "eventsRequired": "As reações exigem um único componente External Events neste mundo.",
   "responseError": "erro na resposta",
@@ -263,5 +266,17 @@
   "differentVersion": "Há outra versão aberta. Feche-a e baixe a versão selecionada.",
   "savedWindows": "Abra {name} no Windows e minimize a janela.",
   "savedLinux": "Em Downloads, execute java -jar \"{name}\". A janela pode ser minimizada.",
-  "installerFailed": "Não foi possível salvar o instalador. Verifique as permissões."
+  "installerFailed": "Não foi possível salvar o instalador. Verifique as permissões.",
+  "updates": "Atualizações do Rinko",
+  "checkUpdates": "Verificar no GitHub",
+  "importUpdate": "Adicionar à biblioteca",
+  "saveUpdate": "Salvar .rtw",
+  "availablePanel": "Painel {version} disponível.",
+  "noPanelUpdate": "Não há painel mais recente.",
+  "availableSetup": "Há novos instaladores para {versions} na seção do mod.",
+  "importedUpdate": "Painel {version} na biblioteca. Pare o mundo e selecione esta versão do Rinko em Pacotes.",
+  "savedUpdate": "Após salvar, abra Pacotes e escolha Adicionar RTW. Pare o mundo antes de trocar de versão.",
+  "importPermission": "Permita a importação de pacotes e tente novamente ou salve o .rtw.",
+  "updateFailed": "Não foi possível obter ou importar o pacote verificado. Atualize a lista ou salve o .rtw separadamente.",
+  "embeddedFallback": "Usando o instalador incluído."
 }

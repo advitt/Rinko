@@ -37,6 +37,28 @@ public class ConversationTest {
         assertTrue(log.history().isEmpty());
     }
 
+    @Test public void contactsAreOrderedPerBotUntilAcknowledged() {
+        var log=new Conversation();
+        var bot=UUID.randomUUID();
+        var other=UUID.randomUUID();
+        var conversation=UUID.randomUUID();
+        log.start(conversation);
+        log.gesture(bot,"petted",1);
+        log.contact(bot,"pair","hug","declined",2);
+        log.contact(other,"pair","hug","completed",3);
+        var first=log.nextGesture(bot,null,4);
+        var secondBot=log.nextGesture(other,null,4);
+        assertEquals("petted",first.kind());
+        assertEquals(first,log.nextGesture(bot,secondBot.id(),5));
+        var hug=log.nextGesture(bot,first.id(),6);
+        assertEquals("declined",hug.result());
+        assertEquals(hug,log.nextGesture(bot,first.id(),7));
+        assertNull(log.nextGesture(bot,hug.id(),8));
+        assertEquals(secondBot,log.nextGesture(other,null,8));
+        log.resume(UUID.randomUUID(),conversation,9,0);
+        assertNull(log.nextGesture(other,null,10));
+    }
+
     @Test public void sessionBoundaryAndPromptEcho() {
         var log=new Conversation();
         var id=UUID.randomUUID();

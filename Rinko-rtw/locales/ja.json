@@ -86,6 +86,9 @@
   "commandPending": "/rin の記録が未確認のため再送できません。",
   "replyPending": "返答の開始が未確認のため再送できません。",
   "petted": "プレイヤーがあなたの頭を優しくなでます。",
+  "hugCompleted": "プレイヤーとハグしました。",
+  "hugCancelled": "ハグが中断されました。",
+  "hugDeclined": "プレイヤーとのハグを断りました。",
   "petRejected": "プレイヤーの頭のなで方が乱暴で、あなたは嫌に感じました。",
   "eventsRequired": "リアクションにはワールド内に External Events がちょうど 1 つ必要です。",
   "responseError": "応答エラー",
@@ -263,5 +266,17 @@
   "differentVersion": "別のバージョンを閉じて、選択したバージョンをダウンロードしてください。",
   "savedWindows": "Windows で {name} を開いて最小化してください。",
   "savedLinux": "ダウンロードフォルダーで java -jar \"{name}\" を実行してください。最小化できます。",
-  "installerFailed": "インストーラーを保存できません。権限を確認してください。"
+  "installerFailed": "インストーラーを保存できません。権限を確認してください。",
+  "updates": "Rinko の更新",
+  "checkUpdates": "GitHub で確認",
+  "importUpdate": "ライブラリに追加",
+  "saveUpdate": ".rtw を保存",
+  "availablePanel": "パネル {version} を利用できます。",
+  "noPanelUpdate": "新しいパネルはありません。",
+  "availableSetup": "MOD セクションで {versions} の新しいインストーラーを利用できます。",
+  "importedUpdate": "パネル {version} を追加しました。ワールドを停止し、パッケージで Rinko をこのバージョンに切り替えてください。",
+  "savedUpdate": "保存後、パッケージで「RTW を追加」を選択し、ワールドを停止してから切り替えてください。",
+  "importPermission": "パッケージのインポートを許可して再試行するか、.rtw を保存してください。",
+  "updateFailed": "検証済みパッケージを取得または追加できませんでした。再確認するか .rtw を保存してください。",
+  "embeddedFallback": "同梱のインストーラーを使用します。"
 }

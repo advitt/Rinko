@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(EntityRenderDispatcher.class)
 abstract class PartnerRenderMixin {
-    // Skip the original shadow as well as the avatar. The scene renders its own pose.
+    // The paired pass draws the model and its shadow together at the same coordinates.
     @Inject(method="render",at=@At("HEAD"),cancellable=true)
     private void avatar$skipPartner(Entity entity,double x,double y,double z,float yaw,float delta,
                                     MatrixStack matrices,VertexConsumerProvider vertices,int light,CallbackInfo ci) {

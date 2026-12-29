@@ -1,8 +1,12 @@
 //! Public Rinko releases. All outbound endpoints are selected by the backend.
 //! A world query can expire before GitHub answers, so the panel polls a ticket.
+use super::rintawa::engine::artifact_store;
 use super::{http_error, http_request as http};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::io::{Cursor, Read};
+const PANEL_VERSION: &str = "0.2.25";
 type Result<T> = std::result::Result<T, &'static str>;
 const API: &str = "https://api.github.com/repos/advitt/Rinko/releases";
 const LIMIT: usize = 12 * 1024 * 1024;
@@ -17,6 +21,12 @@ pub enum Operation {
     },
     Jar {
         id: u64,
+    },
+    Update {
+        id: u64,
+    },
+    Import {
+        ticket: u32,
     },
     Poll {
         ticket: u32,
@@ -49,8 +59,173 @@ struct Offer {
     size: usize,
     digest: String,
 }
+#[derive(Clone, Serialize)]
+struct Update {
+    kind: &'static str,
+    version: String,
+    id: u64,
+    size: usize,
+    digest: String,
+    #[serde(skip)]
+    url: String,
+}
+
+fn version(s: &str) -> Option<[u32; 3]> {
+    let mut parts = s.split('.');
+    let mut numbers = [0; 3];
+    for n in &mut numbers {
+        let p = parts.next()?;
+        *n = p.parse().ok()?;
+        if n.to_string() != p {
+            return None;
+        }
+    }
+    parts.next().is_none().then_some(numbers)
+}
+
+fn update_kind(name: &str) -> Option<&'static str> {
+    match name {
+        "Rinko.rtw" if cfg!(feature = "hub-standalone") => Some("panel"),
+        "Rinko-full.rtw" if !cfg!(feature = "hub-standalone") => Some("panel"),
+        "Rinko-Setup-Web.exe" => Some("windows"),
+        "Rinko-Setup-Linux.jar" => Some("linux"),
+        _ => None,
+    }
+}
+
+fn valid_asset(a: &Asset) -> bool {
+    a.state == "uploaded"
+        && a.size > 0
+        && a.size <= LIMIT
+        && a.id > 0
+        && a.id <= 9_007_199_254_740_991
+        && a.digest
+            .as_deref()
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .is_some_and(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+// Only stable, explicitly tagged tooling releases can update the panel or
+// installer. A new mod version alone must never replace either executable.
+fn updates(rows: &[Release]) -> Vec<Update> {
+    let mut latest = Vec::<Update>::new();
+    for row in rows {
+        if row.draft || row.prerelease {
+            continue;
+        }
+        let Some(tag) = row.tag_name.strip_prefix("rtw-v") else {
+            continue;
+        };
+        let Some(v) = version(tag) else { continue };
+        if v <= version(PANEL_VERSION).unwrap() {
+            continue;
+        }
+        for asset in &row.assets {
+            let Some(kind) = update_kind(&asset.name) else {
+                continue;
+            };
+            if !valid_asset(asset) {
+                continue;
+            }
+            if latest
+                .iter()
+                .any(|x| x.kind == kind && version(&x.version) >= Some(v))
+            {
+                continue;
+            }
+            latest.retain(|x| x.kind != kind);
+            latest.push(Update {
+                kind,
+                version: tag.into(),
+                id: asset.id,
+                size: asset.size,
+                digest: asset.digest.as_ref().unwrap().to_ascii_lowercase(),
+                url: format!(
+                    "https://github.com/advitt/Rinko/releases/download/{}/{}",
+                    row.tag_name, asset.name
+                ),
+            });
+        }
+    }
+    latest
+}
+
+fn manifest(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, path: &str) -> Result<toml::Table> {
+    let mut entry = zip.by_name(path).map_err(|_| "bad-payload")?;
+    let mut text = String::new();
+    if entry.size() > 32 * 1024 || entry.compressed_size() > 64 * 1024 {
+        return Err("bad-payload");
+    }
+    entry
+        .by_ref()
+        .take(32769)
+        .read_to_string(&mut text)
+        .map_err(|_| "bad-payload")?;
+    if text.len() > 32768 {
+        return Err("bad-payload");
+    }
+    toml::from_str(&text).map_err(|_| "bad-payload")
+}
+
+impl Update {
+    fn verify(&self, bytes: &[u8]) -> Result<()> {
+        if bytes.len() != self.size || format!("sha256:{:x}", Sha256::digest(bytes)) != self.digest
+        {
+            return Err("bad-payload");
+        }
+        if self.kind == "windows" {
+            return bytes.starts_with(b"MZ").then_some(()).ok_or("bad-payload");
+        }
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "bad-payload")?;
+        if self.kind == "linux" {
+            return zip
+                .index_for_name("rinko/Installer.class")
+                .is_some()
+                .then_some(())
+                .ok_or("bad-payload");
+        }
+        let rtw = manifest(&mut zip, "rtw.toml")?;
+        let info = manifest(&mut zip, "manifest.toml")?;
+        if rtw.get("content").and_then(|x| x.as_str()) != Some("rintawa.extension@1")
+            || rtw.get("entry").and_then(|x| x.as_str()) != Some("manifest.toml")
+            || info.get("id").and_then(|x| x.as_str()) != Some("dev.rinko.minecraft")
+            || info.get("version").and_then(|x| x.as_str()) != Some(&self.version)
+            || zip.index_for_name("backend.wasm").is_none()
+            || zip.index_for_name("web/main.js").is_none()
+        {
+            return Err("bad-payload");
+        }
+        let components = info
+            .get("components")
+            .and_then(|v| v.as_array())
+            .ok_or("bad-payload")?;
+        let backend = components
+            .iter()
+            .find(|v| v.get("id").and_then(|x| x.as_str()) == Some("backend"))
+            .ok_or("bad-payload")?;
+        let permissions = backend
+            .get("permissions")
+            .and_then(|p| p.get("runtime"))
+            .and_then(|v| v.as_array())
+            .ok_or("bad-payload")?;
+        if permissions
+            .iter()
+            .any(|p| p.as_str() == Some("file-access"))
+            == cfg!(feature = "hub-standalone")
+        {
+            return Err("bad-payload");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 fn offers(data: &[u8]) -> Result<Vec<Offer>> {
     let rows: Vec<Release> = serde_json::from_slice(data).map_err(|_| "invalid-response")?;
+    Ok(mods(rows))
+}
+
+fn mods(rows: Vec<Release>) -> Vec<Offer> {
     let mut list = Vec::<Offer>::new();
     for row in rows {
         if row.draft {
@@ -86,21 +261,12 @@ fn offers(data: &[u8]) -> Result<Vec<Offer>> {
         for asset in row.assets {
             if asset.state != "uploaded"
                 || asset.name != name
-                || asset.size == 0
-                || asset.size > LIMIT
-                || asset.id == 0
-                || asset.id > 9_007_199_254_740_991
+                || !valid_asset(&asset)
                 || list.iter().any(|x| x.version == tag)
             {
                 continue;
             }
             let Some(digest) = asset.digest else { continue };
-            if !digest.starts_with("sha256:")
-                || digest.len() != 71
-                || !digest[7..].bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                continue;
-            }
             // Use the public release link for the bytes, not a second API request.
             // Only the validated tag and exact asset name enter the URL.
             let download_url = format!(
@@ -117,7 +283,7 @@ fn offers(data: &[u8]) -> Result<Vec<Offer>> {
             });
         }
     }
-    Ok(list)
+    list
 }
 
 // Only metadata is pinned. The file still comes from the official GitHub release
@@ -136,6 +302,7 @@ fn known_release() -> Offer {
 #[derive(Default)]
 struct Catalog {
     entries: Vec<Offer>,
+    updates: Vec<Update>,
     checked: Option<u64>,
     retry_at: u64,
     warning: Option<&'static str>,
@@ -169,7 +336,7 @@ impl Catalog {
         }
     }
     fn snapshot(&self) -> Value {
-        json!({"entries":self.entries,"warning":self.warning,"retryAt":self.retry_at})
+        json!({"entries":self.entries,"updates":self.updates,"warning":self.warning,"retryAt":self.retry_at})
     }
 }
 
@@ -194,6 +361,7 @@ fn quota_deadline(reset: Option<u64>, wait: Option<u64>, now: u64) -> u64 {
 #[derive(Default)]
 pub struct Feed {
     catalog: Catalog,
+    update: Option<Update>,
     forbidden: bool,
     ticket: u32,
     request: Option<u64>,
@@ -273,7 +441,42 @@ impl Feed {
         Ok(())
     }
     pub fn handle(&mut self, op: Operation) -> Result<Value> {
+        let mut update = None;
         let (url, size) = match op {
+            Operation::Import { ticket } => {
+                if self.ticket != ticket
+                    || self.request.is_some()
+                    || self.failure.is_some()
+                    || !self.ok
+                {
+                    return Err("refresh-releases");
+                }
+                // Only bytes verified by pump for this ticket can enter the library.
+                let item = self
+                    .update
+                    .as_ref()
+                    .filter(|u| u.kind == "panel")
+                    .ok_or("refresh-releases")?;
+                let imported =
+                    artifact_store::import_rtw(&self.data).map_err(|error| match error {
+                        artifact_store::Error::PermissionDenied => "import-permission",
+                        _ => "import-unavailable",
+                    })?;
+                if imported.digest != item.digest || imported.content != "rintawa.extension@1" {
+                    return Err("bad-payload");
+                }
+                return Ok(json!({"imported":imported.digest}));
+            }
+            Operation::Update { id } => {
+                let item = self
+                    .catalog
+                    .updates
+                    .iter()
+                    .find(|u| u.id == id)
+                    .ok_or("refresh-releases")?;
+                update = Some(item.clone());
+                (item.url.clone(), Some(item.size))
+            }
             Operation::List { manual } => {
                 if self.request.is_some() && self.size.is_none() {
                     return Ok(json!({"ticket":self.ticket}));
@@ -320,6 +523,7 @@ impl Feed {
         };
         self.close();
         self.data.clear();
+        self.update = update;
         self.size = size;
         self.ok = false;
         self.forbidden = false;
@@ -422,8 +626,13 @@ impl Feed {
                         return Err("invalid-response");
                     }
                     if self.size.is_none() {
-                        self.catalog.replace(offers(&self.data)?, now_ms());
+                        let rows: Vec<Release> =
+                            serde_json::from_slice(&self.data).map_err(|_| "invalid-response")?;
+                        self.catalog.updates = updates(&rows);
+                        self.catalog.replace(mods(rows), now_ms());
                         self.data.clear();
+                    } else if let Some(item) = &self.update {
+                        item.verify(&self.data)?;
                     }
                     break;
                 }
@@ -446,6 +655,102 @@ mod tests {
                 "digest": format!("sha256:{}", "ab".repeat(32)),
             }],
         })
+    }
+
+    #[test]
+    fn only_latest_stable_tooling_for_this_variant_is_offered() {
+        let mut rows = vec![];
+        let panel = if cfg!(feature = "hub-standalone") {
+            "Rinko.rtw"
+        } else {
+            "Rinko-full.rtw"
+        };
+        let major = version(PANEL_VERSION).unwrap()[0] + 1;
+        let future = |patch| format!("rtw-v{major}.0.{patch}");
+        for (i, (tag, name)) in [
+            (format!("rtw-v{PANEL_VERSION}"), panel),
+            (future(26), panel),
+            (future(100), panel),
+            (future(95), panel),
+            (future(101), "Rinko-Setup-Web.exe"),
+            (future(26), "Rinko-Setup-Linux.jar"),
+            (future(102), "unknown.exe"),
+            (future(103), panel),
+            (future(104), panel),
+            (future(105), panel),
+            (future(106), panel),
+            (format!("v{major}.0.107"), panel),
+            (format!("rtw-v{major}.0.108/x"), panel),
+            (format!("rtw-v{major}.02.109"), panel),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut row = release("main", tag);
+            row["assets"][0]["name"] = json!(name);
+            row["assets"][0]["id"] = json!(i + 1);
+            row["prerelease"] = json!(i == 7);
+            row["draft"] = json!(i == 8);
+            if i == 9 {
+                row["assets"][0]["digest"] = json!(null);
+            }
+            if i == 10 {
+                row["assets"][0]["size"] = json!(LIMIT + 1);
+            }
+            rows.push(row);
+        }
+        let list = updates(&serde_json::from_value::<Vec<Release>>(json!(rows)).unwrap());
+        assert_eq!(list.len(), 3);
+        assert_eq!(list.iter().map(|i| i.id).collect::<Vec<_>>(), [3, 5, 6]);
+        assert_eq!(list[0].kind, "panel");
+        assert!(json!(list).to_string().find("https://").is_none());
+        assert_ne!(update_kind("Rinko.rtw"), update_kind("Rinko-full.rtw"));
+    }
+
+    #[test]
+    fn verify_package_identity_version_and_permissions_before_import() {
+        use std::io::Write;
+        let make = |subject: &str, version: &str, full: bool| {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let permissions = if full { r#"["file-access"]"# } else { "[]" };
+            let manifest = format!(
+                "id='{subject}'\nversion='{version}'\n[[components]]\nid='backend'\n[components.permissions]\nruntime={permissions}"
+            );
+            for (path, body) in [
+                ("manifest.toml", manifest.as_str()),
+                (
+                    "rtw.toml",
+                    "content='rintawa.extension@1'\nentry='manifest.toml'",
+                ),
+                ("backend.wasm", "stub"),
+                ("web/main.js", "stub"),
+            ] {
+                zip.start_file(path, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(body.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap().into_inner()
+        };
+        let full = !cfg!(feature = "hub-standalone");
+        for (subject, v, variant, pass) in [
+            ("dev.rinko.minecraft", "0.2.26", full, true),
+            ("dev.rinko.minecraft", "0.2.26", !full, false),
+            ("dev.rinko.minecraft", "0.2.25", full, false),
+            ("other", "0.2.26", full, false),
+        ] {
+            let mut bytes = make(subject, v, variant);
+            let update = Update {
+                kind: "panel",
+                version: "0.2.26".into(),
+                id: 9,
+                size: bytes.len(),
+                digest: format!("sha256:{:x}", Sha256::digest(&bytes)),
+                url: String::new(),
+            };
+            assert_eq!(update.verify(&bytes).is_ok(), pass);
+            bytes[0] ^= 1;
+            assert!(update.verify(&bytes).is_err());
+        }
     }
 
     #[test]

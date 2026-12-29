@@ -406,6 +406,10 @@ public final class BotModels {
         return assigned(player)==null?null:owner(player).assignments.getProperty(player.getGameProfile().getName());
     }
 
+    public static boolean hasModel(AbstractClientPlayerEntity player) {
+        return assigned(player)!=null;
+    }
+
     private static Loaded assigned(AbstractClientPlayerEntity player) {
         if (integrations.isEmpty()) return null;
         return owner(player).lookup(player);
@@ -462,7 +466,9 @@ public final class BotModels {
         var state=state(player,loaded.rig);
         var position=player.getLerpedPos(delta);
         state.heldArm=HandLink.occupied(player);
-        state.equipment=new FiguraLua.Equipment(
+        boolean paired=HugScreen.hideItems(player);
+        state.equipment=paired ? FiguraLua.Equipment.empty(player.getMainArm()==net.minecraft.util.Arm.LEFT)
+                : new FiguraLua.Equipment(
                 item(state.heldArm==player.getMainArm()?net.minecraft.item.ItemStack.EMPTY:player.getMainHandStack(),false),
                 item(state.heldArm==player.getMainArm().getOpposite()?net.minecraft.item.ItemStack.EMPTY:player.getOffHandStack(),true),
                 player.isUsingItem(),player.getActiveHand()==net.minecraft.util.Hand.OFF_HAND,
@@ -470,22 +476,24 @@ public final class BotModels {
         var actionHand=player.isUsingItem() ? player.getActiveHand() : player.preferredHand;
         var actionArm=actionHand==net.minecraft.util.Hand.OFF_HAND ? player.getMainArm().getOpposite() : player.getMainArm();
         state.interaction=InteractionPose.get(player);
+        state.customPose=integration(player).pose(player.getUuid(),player.getWorld().getTime());
         float together=HugScreen.paired(player);
         if(together>0) { pose.head.yaw*=1-together; pose.head.pitch*=1-together; }
-        String mood=state.idle.observe(player,look,delta);
-        state.mixer.inputs(state.interaction.emotion().isEmpty() ? mood : state.interaction.emotion(),
-                player.isUsingItem(),player.handSwinging,actionHand==net.minecraft.util.Hand.OFF_HAND,
+        String mood=state.idle.observe(player,look,delta,state.interaction);
+        state.mixer.inputs(mood,
+                !paired && player.isUsingItem(),!paired && player.handSwinging,actionHand==net.minecraft.util.Hand.OFF_HAND,
                 actionArm==net.minecraft.util.Arm.LEFT);
-        state.advance(new AvatarPhysics.Input(seconds,position.x,position.y,position.z,
+        var movement=new AvatarPhysics.Input(seconds,position.x,position.y,position.z,
                 look.body(),look.head()+(state.interaction.pet()==null?0:state.interaction.pet().yaw()),
                 look.pitch()+(state.interaction.pet()==null?0:state.interaction.pet().pitch()),(float)Math.toDegrees(-pose.leftLeg.pitch),(float)Math.toDegrees(-pose.rightLeg.pitch),
-                player.isInSneakingPose(),player.isSwimming()));
+                player.isInSneakingPose(),player.isSwimming());
         boolean grounded=player.isOnGround() || bot.isOnGround();
         AvatarRenderer.render(loaded.rig,loaded.textures,pose,matrices,buffers,light,overlay,color,new AvatarRenderer.Motion((float)seconds,
                 grounded && !player.hasVehicle()
                         ? Math.clamp(player.limbAnimator.getSpeed(delta)*3f,0f,1f) : -1f, player.isSprinting(),
                 look.gazeX(),look.gazeY(),player.getPose().name(),player.hasVehicle(),
-                !grounded && !player.isSwimming() && !player.hasVehicle()),state);
+                !grounded && !player.isSwimming() && !player.hasVehicle(),
+                AnimationPlan.posture(player,grounded),player.hurtTime>0),state,movement);
         return true;
     }
 }

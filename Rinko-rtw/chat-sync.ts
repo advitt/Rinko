@@ -11,9 +11,13 @@ declare const createDevInbox: typeof makeDevInbox;
 declare const createReactions: typeof makeReactions;
 type Entry = { entryId: string; messageId: string; attribution?: { name: string; actorId?: string } | null; message: { role: string; text: string; revision?:string } };
 export type ChatLink = { conversation: string; player: string; port: number; actorId?: string; botId?: string; remember?: boolean; reactions?: boolean; motion?: string; sessionId?: string; serverId?: string; replaceBot?: string; replaceChat?: string };
-type Binding = ChatLink & { cursor: string; inboxHead: string; receipt?: Receipt };
+type Binding = ChatLink & { gestureAck?:string; cursor: string; inboxHead: string; receipt?: Receipt };
 
-export async function createChatSync(client: Client, reportError: (error: string) => void) {
+class StaleSession extends Error {
+  constructor() { super(t('staleSession')); }
+}
+
+export async function createChatSync(client: Client, reportError: (error: string) => void, onStale?: () => void) {
   const chats = new DomainClient(client, 'rintawa/chat/v1');
   const characters = new DomainClient(client, 'rintawa/character/v1');
   const receive = RINTAWA_DEV ? createDevInbox(client, chats) : undefined;
@@ -38,6 +42,7 @@ export async function createChatSync(client: Client, reportError: (error: string
   let session: {
     binding: Binding; character: string; abort: AbortController; echoes: Map<string, string>;
     react?: ReturnType<typeof makeReactions>;
+    pendingAck?: string;
     timer?: ReturnType<typeof setTimeout>; work?: Promise<void>;
   } | null = null;
 
@@ -64,9 +69,9 @@ export async function createChatSync(client: Client, reportError: (error: string
   async function inbox(binding: Binding) {
     const response = await minecraftRequest<{ messages?: Prompt[]; gesture?: Gesture; error?: string }>(client, {
       port: binding.port, inbox: binding.player,
-      inbox_binding: { conversation: binding.conversation, head: binding.inboxHead, session:binding.sessionId },
+      inbox_binding: { conversation: binding.conversation, head: binding.inboxHead, gesture:binding.gestureAck, session:binding.sessionId },
     });
-    if (response.error==='stale-session') throw new Error(t('staleSession'));
+    if (response.error==='stale-session') throw new StaleSession();
     if (!Array.isArray(response.messages)) throw new Error(t('queueConnection',{error:response.error ? ` (${response.error})` : ''}));
     return {prompts:response.messages, gesture:response.gesture};
   }
@@ -75,7 +80,9 @@ export async function createChatSync(client: Client, reportError: (error: string
     const reply = await minecraftRequest<{ delivered?: boolean; error?: string }>(client, {
       port: binding.port, chat: { conversationId: binding.conversation, player: binding.player, role, botId: binding.botId, remember: binding.remember,
         worldId, serverId:binding.serverId, replaceBot:binding.replaceBot, replaceChat:binding.replaceChat,
-        sessionId:binding.sessionId, actorId:binding.actorId, motion:role==='start' ? traits(binding.motion) : undefined },
+        sessionId:binding.sessionId, actorId:binding.actorId,
+        contacts:role==='start' && !!binding.actorId && !!binding.reactions,
+        motion:role==='start' ? traits(binding.motion) : undefined },
     });
     if (reply.error === 'player-offline') throw new Error(t('playerLeft'));
     // The mod returns 422 before opening the session if it cannot save a companion.
@@ -120,22 +127,44 @@ export async function createChatSync(client: Client, reportError: (error: string
     reportError('');
   }
 
+  async function acknowledgedInbox(current: NonNullable<typeof session>) {
+    const head = current.binding.inboxHead;
+    const response = await inbox(current.binding);
+    if (current.pendingAck === head) {
+      if (response.prompts.some(p => p.id === head)) throw new Error(t('queueChanged'));
+      current.pendingAck = undefined;
+    }
+    return response;
+  }
+
+  function lost(current: NonNullable<typeof session>, error:unknown) {
+    if (!(error instanceof StaleSession)) return false;
+    if (session===current && !current.abort.signal.aborted) {
+      current.abort.abort();
+      reportError(error.message);
+      onStale?.();
+    }
+    return true;
+  }
+
   async function poll(current: NonNullable<typeof session>) {
     const binding = current.binding;
     const errors: string[] = [];
     // A provider can take longer than the 20 s lease. Renew during long
     // execution.observe calls without starting a second consumer of /rin.
     const keepAlive=binding.sessionId ? setInterval(()=>{
-      if (session===current) void inbox(binding).catch(()=>{});
+      if (session===current) void inbox(binding).catch(error=>lost(current,error));
     },8000) : undefined;
     try {
-      const {prompts, gesture} = await inbox(binding);
+      const {prompts, gesture} = await acknowledgedInbox(current);
       if (receive && session === current && !blocked) {
         const head = prompts.findIndex(prompt => prompt.id === binding.inboxHead);
         const prompt = binding.receipt
           ? prompts.find(prompt => prompt.id === binding.receipt?.event)
           : prompts[head + 1];
         if (current.react && gesture) {
+          // Consume each observation once, including during cooldown or an ambiguous paid turn.
+          binding.gestureAck=gesture.id;
           await current.react(gesture,binding,current.abort.signal,!!prompt || !!binding.receipt);
         }
         if (prompt) {
@@ -157,9 +186,11 @@ export async function createChatSync(client: Client, reportError: (error: string
           await save({ ...binding, inboxHead: prompt.id, receipt: undefined });
           binding.inboxHead = prompt.id;
           binding.receipt = undefined;
-          // A rejected request has no outgoing reply. Confirm its queue entry
-          // now, so disconnecting before the next poll cannot strand it.
-          if (notice && binding.sessionId) await inbox(binding);
+          // Persist first. A lost response may only repeat this ACK, never the execution.
+          if (binding.sessionId) {
+            if (binding.serverId) current.pendingAck = prompt.id;
+            await acknowledgedInbox(current);
+          }
         } else if (binding.receipt) {
           // Without the source text we can inspect a saved run but must not start another.
           const receipt=binding.receipt;
@@ -176,13 +207,14 @@ export async function createChatSync(client: Client, reportError: (error: string
         }
       }
     } catch (error) {
+      if (lost(current,error)) return;
       if (binding.receipt && !current.abort.signal.aborted) {
         blocked=true;
         notice=isMissingProvider(error)?t('primaryProvider'):message(error)+' '+t('checkResult');
       } else errors.push(message(error));
     }
     finally { clearInterval(keepAlive); }
-    if (session !== current) return;
+    if (session !== current || current.abort.signal.aborted) return;
     try {
       const page = await chats.request<{ items: Entry[] }>(
         'page', { conversationId: binding.conversation, after: binding.cursor || null }, AbortSignal.timeout(4000),
@@ -209,6 +241,8 @@ export async function createChatSync(client: Client, reportError: (error: string
               port: binding.port,
               chat: {
                 conversationId: binding.conversation, messageId,
+                ...(parts.length > 1 ? {speech:{id:entry.messageId, index, count:parts.length,
+                  length:entry.message.text.length}} : {}),
                 sessionId:binding.sessionId, actorId:entry.attribution?.actorId,
                 cue:mine && index===0 ? reaction(entry.message.text,expression) : undefined,
                 role: entry.message.role, botId: mine || !binding.actorId && !entry.attribution?.actorId ? binding.botId : undefined, promptId: current.echoes.get(entry.messageId),
@@ -216,6 +250,7 @@ export async function createChatSync(client: Client, reportError: (error: string
                   ? binding.player : t('narratorName')), text: parts[index],
               },
             });
+            if (response.error==='stale-session') throw new StaleSession();
             if (!response.delivered) {
               throw new Error(response.error === 'player-offline'
                 ? t('playerOffline',{player:binding.player})
@@ -231,9 +266,10 @@ export async function createChatSync(client: Client, reportError: (error: string
       }
       if (savedCursor !== binding.cursor) await save(binding);
     } catch (error) {
+      if (lost(current,error)) return;
       errors.push(message(error));
     }
-    if (session === current) {
+    if (session === current && !current.abort.signal.aborted) {
       reportError([notice,...errors].filter(Boolean).join('\n'));
       currentSchedule(current);
     }
@@ -267,7 +303,7 @@ export async function createChatSync(client: Client, reportError: (error: string
         await skipEvent(route);
       } finally {
         try { await signal(route,'stop'); }
-        finally { await minecraftRequest(client,{port:route.port,clear_inbox:true}); }
+        finally { await minecraftRequest(client,{port:route.port,clear_inbox:true,clear_inbox_id:route.sessionId}); }
       }
     },
     get lastActor() { return previous?.actorId; },
@@ -313,14 +349,14 @@ export async function createChatSync(client: Client, reportError: (error: string
         await save(binding);
       } catch (error) {
         if (started) await signal(binding, 'stop').catch(() => {});
-        await minecraftRequest(client, {port: binding.port, clear_inbox: true}).catch(() => {});
+        await minecraftRequest(client, {port: binding.port, clear_inbox: true, clear_inbox_id:binding.sessionId}).catch(() => {});
         throw error;
       }
       const current = { binding, character, react: RINTAWA_DEV && link.reactions ? createReactions(client,chats) : undefined, abort: new AbortController(), echoes: new Map<string, string>() };
       if (binding.receipt) current.echoes.set(binding.receipt.messageId,binding.receipt.event);
       session = current;
       currentSchedule(current);
-      return { title: recent.conversation.title, character, remembered: binding.remember };
+      return { title: recent.conversation.title, character, remembered: binding.remember, sessionId:binding.sessionId! };
     },
     async stop() {
       const current = session;
@@ -330,8 +366,12 @@ export async function createChatSync(client: Client, reportError: (error: string
         current.abort.abort();
         await current.work;
         try {
+          if (current.pendingAck) {
+            try { await acknowledgedInbox(current); }
+            catch (error) { if (!(error instanceof StaleSession)) throw error; }
+          }
           await signal(current.binding, 'stop');
-          const result=await minecraftRequest<{error?:string}>(client, {port:current.binding.port, clear_inbox:true});
+          const result=await minecraftRequest<{error?:string}>(client, {port:current.binding.port, clear_inbox:true, clear_inbox_id:current.binding.sessionId});
           if (result.error) throw new Error(t('queueCloseError'));
         } catch (error) {
           session=current; // Keep a handle for an explicit retry. Polling stays stopped.
@@ -371,7 +411,7 @@ function splitReply(text:string) {
     units+=ch.length;
   }
   parts.push(text.slice(start));
-  return parts.filter(part=>part.trim());
+  return parts;
 }
 
 async function partId(message:string,index:number) {

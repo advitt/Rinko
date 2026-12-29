@@ -19,7 +19,6 @@ import io.wispforest.owo.ui.core.Sizing;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
-import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 
@@ -138,10 +137,8 @@ public final class ActionWheel extends BaseOwoScreen<StackLayout> {
         if (i<0 || !valid(client,target)) { close(); return; }
         switch (i) {
             case 0 -> {
-                integration.highFive(target);
-                InteractionPose.highFive(target);
-                client.player.swingHand(net.minecraft.util.Hand.MAIN_HAND);
-                client.player.playSound(SoundEvents.ENTITY_PLAYER_ATTACK_NODAMAGE,.45f,1.4f);
+                HugScreen.highFive(client,target);
+                return;
             }
             case 1 -> {
                 if (client.getCameraEntity()!=client.player || client.player.isInvisible() || target.isSleeping()) {

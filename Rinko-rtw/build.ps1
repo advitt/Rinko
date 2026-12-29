@@ -1,14 +1,20 @@
-param([switch]$Dev, [switch]$HubStandalone, [string]$Esbuild, [string]$BlockCatalog)
+param([switch]$Dev, [switch]$HubStandalone, [switch]$Updates, [string]$Esbuild, [string]$BlockCatalog)
 
 $ErrorActionPreference = 'Stop'
+if ($Updates) {
+    if ($HubStandalone -or $Dev) { throw 'Use -Updates alone to build both panel variants' }
+    $Dev=$true
+}
 $PSNativeCommandUseErrorActionPreference = $true
 $kitName = if ($Dev) { 'rtwKit-fc5566e' } else { 'rtwKit' }
 $kit = Join-Path $PSScriptRoot "..\references\$kitName"
 if ($Esbuild) {
     $Esbuild = (Resolve-Path -LiteralPath $Esbuild).Path
     if ((& $Esbuild --version) -ne '0.25.12') { throw 'Expected esbuild 0.25.12' }
+    $EsbuildPath = $Esbuild
     $esbuildOptions = @()
 } else {
+    $EsbuildPath = ''
     $Esbuild = 'npx.cmd'
     $esbuildOptions = @('--yes', 'esbuild@0.25.12')
 }
@@ -45,7 +51,11 @@ try {
     if ($LASTEXITCODE) { throw 'WASM component encoding failed' }
     python pack.py $output
     if ($LASTEXITCODE) { throw 'RTW packaging failed' }
-    if ($Dev -and !$HubStandalone) {
+    if ($Updates) {
+        & $PSCommandPath -Dev -HubStandalone -Esbuild $EsbuildPath
+        python pack-updates.py
+        if ($LASTEXITCODE) { throw 'Update packaging failed' }
+    } elseif ($Dev -and !$HubStandalone) {
         python prepare-dev-policy.py
         if ($LASTEXITCODE) { throw 'Dev policy preparation failed' }
         if ($BlockCatalog) {

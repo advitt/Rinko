@@ -19,6 +19,7 @@ final class ContactHand {
 
     Pose solve(Vec3d target,float yaw,float pitch,int sign,float dt,
                ContactSurface surface,boolean slim,HugMotion.Pose frame) {
+        if (frame.five()!=null) return highFive(target,yaw,pitch,sign,surface,slim,frame.five());
         float amount=frame.playerArm(sign);
         var variant=frame.variant();
         var forward=Vec3d.fromPolar(pitch,yaw);
@@ -55,6 +56,7 @@ final class ContactHand {
         double distance=Math.min(direction.length(),.86);
         double angle=over?.31:-.29;
         float roll=(float)(sign*(angle*settle-.16*arc+.09*frame.squeeze()*settle-.045*frame.breath()));
+        if (sign>0) roll+=.14f*frame.pat();
         var rotation=HandMotion.sleeve(direction,yaw).rotateY(roll);
         // Use the rotated end face of the actual slim or classic sleeve. Stop immediately
         // on contact but ease back towards the target when a moving surface recedes.
@@ -67,6 +69,30 @@ final class ContactHand {
         var tip=source.add(axis.multiply(Math.max(0,reach-.003)));
         // Extend only the hidden end far enough to clear the near plane.
         return new Pose(tip,rotation,width,(float)Math.max(width,reach/.75));
+    }
+
+    private Pose highFive(Vec3d target,float yaw,float pitch,int sign,ContactSurface surface,boolean slim,
+                          HighFiveMotion.Beat beat) {
+        var forward=Vec3d.fromPolar(pitch,yaw);
+        var right=HandMotion.right(yaw);
+        var up=right.crossProduct(forward).normalize();
+        var out=right.multiply(sign);
+        float lift=beat.playerArm(sign), strike=beat.strike();
+        var source=out.multiply(.36+.035*lift).subtract(up.multiply(.39-.11*lift))
+                .subtract(forward.multiply(.065));
+        var rest=source.add(forward.multiply(.16)).subtract(up.multiply(.34));
+        var ready=out.multiply(.29+.035*beat.recoil()).add(forward.multiply(.36-.035*beat.recoil()))
+                .add(up.multiply(.058+.064*beat.recoil()));
+        // Follow the actual animated palm through contact with no frame-rate-dependent lag.
+        var desired=rest.lerp(ready,lift).lerp(target,strike);
+        var axis=desired.subtract(source).normalize();
+        var rotation=HandMotion.sleeve(axis,yaw).rotateY(sign*(.33f*lift-.27f*strike-.14f*beat.recoil()));
+        float width=.63f;
+        double distance=Math.min(.90,desired.distanceTo(source));
+        double span=distance+.044*strike;
+        double hit=surface.reach(source,axis.multiply(span),rotation,width,slim);
+        double reach=Math.max(0,Math.min(distance,hit*span)-.003);
+        return new Pose(source.add(axis.multiply(reach)),rotation,width,(float)Math.max(width,reach/.75));
     }
 
     void draw(WorldRenderContext ctx,Vec3d target,int sign,float dt,int light,

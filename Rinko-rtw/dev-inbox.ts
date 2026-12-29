@@ -128,8 +128,16 @@ export function createDevInbox(client: Client, chats: DomainClient) {
 
 export type { Receipt };
 
-export type Gesture = { source: string; id: string; botId: string; conversationId: string; kind: 'petted' | 'petting_rejected' };
+export type Gesture = { source: string; id: string; botId: string; conversationId: string } & (
+  {kind:'petted' | 'petting_rejected'} |
+  {kind:'contact'; zone:'pair'; type:'hug'; result:'completed' | 'cancelled' | 'declined'}
+);
 const eventsPoint = 'rintawa/events/v1';
+const hugs = {
+  completed: msg('hugCompleted'),
+  cancelled: msg('hugCancelled'),
+  declined: msg('hugDeclined'),
+};
 const observation = {
   petted: msg('petted'),
   petting_rejected: msg('petRejected'),
@@ -150,7 +158,12 @@ export function createReactions(client: Client, chats: DomainClient) {
                 signal: AbortSignal, busy: boolean) => {
     const recipient = link.actorId;
     if (!recipient || !link.botId || gesture.botId !== link.botId || gesture.conversationId !== link.conversation
-        || !gesture.id || gesture.id === seen || !Object.hasOwn(observation, gesture.kind)) return;
+        || !gesture.id || gesture.id === seen) return;
+    if (gesture.kind==='contact' ? gesture.zone!=='pair' || gesture.type!=='hug' || !Object.hasOwn(hugs,gesture.result)
+        : !Object.hasOwn(observation,gesture.kind)) return;
+    const payload = gesture.kind==='contact'
+      ? {description:hugs[gesture.result](),zone:gesture.zone,type:gesture.type,result:gesture.result}
+      : {description:observation[gesture.kind]()};
     // The game repeats its latest observation. Never retry a paid turn on an ambiguous acknowledgement.
     seen = gesture.id;
     if (busy || performance.now() < next) return;
@@ -162,7 +175,7 @@ export function createReactions(client: Client, chats: DomainClient) {
     try {
       const result = await events({op:'publish', event:{
         source, recipient, type, actor:'player', importance:0.8, ttlMs:60000,
-        payload:{description:observation[gesture.kind]()},
+        payload,
       }}, signal);
       if (result.status !== 'accepted') throw new Error('External Events — ' + result.status);
       const {conversation} = await chats.request<{conversation:{revision:string;lastEntryId:string|null}}>(

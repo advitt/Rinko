@@ -1,9 +1,12 @@
 from pathlib import Path
 import sys
+import re
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 root = Path(__file__).resolve().parent
 package = root / "package"
+version = re.search(r'const PANEL_VERSION: &str = "(\d+\.\d+\.\d+)";',
+                    (root / "src/releases.rs").read_text(encoding="utf-8"))[1].encode("ascii")
 build = root / (sys.argv[1] if len(sys.argv) > 1 else "build")
 entries = {path.relative_to(package).as_posix(): path
            for path in package.rglob("*") if path.is_file()}
@@ -29,7 +32,9 @@ with ZipFile(temporary, "w") as archive:
         entry.external_attr = 0o100644 << 16
         data = path if isinstance(path, bytes) else path.read_bytes()
         if name == "manifest.toml" and dev:
-            data = data.replace(b'version = "0.1.0-alpha"', b'version = "0.2.24"')
+            data = data.replace(b'version = "0.1.0-alpha"', b'version = "' + version + b'"')
+        if name == "manifest.toml" and not dev:
+            data = data.replace(b', "artifact-import"', b'')
         if name == "manifest.toml" and (hub or not dev):
             # Only the full dev panel includes the folder installation backend.
             data = data.replace(b', "file-access"', b'')
@@ -39,7 +44,7 @@ with ZipFile(temporary, "w") as archive:
             data = data[:start] + data[end:]
             data = b"".join(line for line in data.splitlines(keepends=True) if b'data-i18n="guideFolder"' not in line)
         if name == "web/index.html":
-            data = data.replace(b'__RINKO_VERSION__', b'0.2.24' if dev else b'0.1.0-alpha')
+            data = data.replace(b'__RINKO_VERSION__', version if dev else b'0.1.0-alpha')
         archive.writestr(entry, data, compress_type=ZIP_DEFLATED)
 temporary.replace(artifact)
 # Retain the internal package path for existing templates and scripts.

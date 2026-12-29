@@ -24,7 +24,7 @@ import net.minecraft.world.RaycastContext;
 import org.joml.Vector3f;
 import org.lwjgl.glfw.GLFW;
 
-/** The player keeps their first-person viewpoint. Only the partner's visual pose moves. */
+/** First-person paired gestures. Both entities stay in their world positions. */
 public final class HugScreen extends Screen {
     private static HugScreen current;
     private static HugMotion.Variant lastVariant;
@@ -39,20 +39,23 @@ public final class HugScreen extends Screen {
     private final float trust;
     private float hp,botHp,delta,dt,yaw;
     private final boolean oldHud;
+    private final int fiveSide;
+    private boolean struck;
     private Perspective oldView;
-    private double started,last,cancel=-1;
+    private double started,last,distance,cancel=-1;
     private Vec3d axis,body,origin,initial;
     private HugMotion.Pose pose;
     private HugMotion.Variant variant;
 
-    private HugScreen(MinecraftClient mc,AbstractClientPlayerEntity target) {
-        super(Text.literal("Объятие"));
+    private HugScreen(MinecraftClient mc,AbstractClientPlayerEntity target,int fiveSide) {
+        super(Text.literal(fiveSide==0 ? "Объятие" : "Дать пять"));
+        this.fiveSide=fiveSide;
         bot=target;
         integration=BotModels.integration(bot);
         key=identity();
         style=BotModels.motion(bot);
         oldHud=mc.options.hudHidden;
-        trust=integration.trust(bot.getUuid())+legacyTrust();
+        trust=fiveSide==0 ? integration.trust(bot.getUuid())+legacyTrust() : 0;
     }
     private String identity() {
         return bot.getUuid()+"."+Objects.toString(integration.identity(bot.getUuid()),"local")+"."+BotModels.modelKey(bot);
@@ -69,7 +72,13 @@ public final class HugScreen extends Screen {
         } catch(IOException | IllegalArgumentException ignored) { return 0; }
     }
     static void open(MinecraftClient mc,AbstractClientPlayerEntity target) {
-        var screen=new HugScreen(mc,target);
+        begin(mc,target,0);
+    }
+    static void highFive(MinecraftClient mc,AbstractClientPlayerEntity target) {
+        if (mc.player!=null) begin(mc,target,mc.player.getMainArm()==net.minecraft.util.Arm.RIGHT ? 1 : -1);
+    }
+    private static void begin(MinecraftClient mc,AbstractClientPlayerEntity target,int side) {
+        var screen=new HugScreen(mc,target,side);
         mc.setScreen(screen);
         // Shift+G can leave the player crouched until the next input tick.
         if(!mc.player.isSneaking()) screen.start();
@@ -78,8 +87,8 @@ public final class HugScreen extends Screen {
     @Override public void renderBackground(DrawContext c,int x,int y,float partial) {}
     @Override public void render(DrawContext c,int x,int y,float partial) {
         if(!playing) c.drawCenteredTextWithShadow(textRenderer,"Отпусти Shift",width/2,height-18,0xffeeeaf4);
-        else if(last-started<1.6 && cancel<0)
-            c.drawCenteredTextWithShadow(textRenderer,"Esc · отпустить",width/2,height-18,0xffeeeaf4);
+        else if(last-started<(fiveSide==0 ? 1.6 : .65) && cancel<0)
+            c.drawCenteredTextWithShadow(textRenderer,fiveSide==0 ? "Esc · отпустить" : "Esc · отменить",width/2,height-18,0xffeeeaf4);
     }
 
     private boolean valid() {
@@ -88,6 +97,7 @@ public final class HugScreen extends Screen {
                 && !bot.isSleeping() && !client.player.isSleeping() && key.equals(identity());
     }
     private boolean agrees() {
+        if (fiveSide!=0) return true;
         var mood=integration.emotion(bot.getUuid(),client.world.getTime());
         return trust>=.30f && !"fear".equals(mood) && !"angry".equals(mood);
     }
@@ -102,19 +112,26 @@ public final class HugScreen extends Screen {
     }
     private void start() {
         if(!valid()) { super.close(); return; }
-        if(!agrees()) { refuse("Давай в другой раз"); return; }
+        if(!agrees()) {
+            integration.contact(bot,"pair","hug","declined");
+            refuse("Давай в другой раз");
+            return;
+        }
         var p=client.player;
         origin=p.getPos();
         initial=bot.getPos();
+        distance=initial.subtract(origin).horizontalLength();
         axis=initial.subtract(origin).multiply(1,0,1).normalize();
         if(!still(p) || !still(bot) || axis.lengthSquared()<.1 ||
-                Math.abs(initial.y-origin.y)>.48 || initial.distanceTo(origin)>2.6) {
+                Math.abs(initial.y-origin.y)>.48 || (fiveSide==0 && initial.distanceTo(origin)>2.6)) {
             refuse("Встаньте рядом на ровной земле"); return;
         }
         if(blocked(p.getEyePos(),bot.getEyePos())) { refuse("Между вами препятствие"); return; }
         InteractionPose.reset();
-        variant=HugMotion.Variant.next(lastVariant,java.util.concurrent.ThreadLocalRandom.current());
-        lastVariant=variant;
+        if (fiveSide==0) {
+            variant=HugMotion.Variant.next(lastVariant,java.util.concurrent.ThreadLocalRandom.current());
+            lastVariant=variant;
+        }
         oldView=client.options.getPerspective();
         client.options.setPerspective(Perspective.FIRST_PERSON);
         client.options.hudHidden=true;
@@ -131,14 +148,20 @@ public final class HugScreen extends Screen {
         }
         double t=now()-started;
         if(cancel>=0) {
-            if(t-cancel>=HugMotion.CANCEL) super.close();
+            if(t-cancel>=(fiveSide==0 ? HugMotion.CANCEL : HighFiveMotion.cancelDuration(distance))) super.close();
             return;
         }
         var p=client.player;
         if(!still(p) || !still(bot) || p.getHealth()<hp || bot.getHealth()<botHp || !agrees()
                 || !client.options.getPerspective().isFirstPerson() || !client.isWindowFocused()
                 || origin.distanceTo(p.getPos())>.14 || initial.distanceTo(bot.getPos())>.16) { close(); return; }
-        if(t>=HugMotion.END) { completed=true; super.close(); }
+        if (fiveSide!=0) t=HighFiveMotion.clock(t,distance);
+        if (fiveSide!=0 && !struck && t>=HighFiveMotion.CONTACT) {
+            struck=true;
+            p.playSound(net.minecraft.sound.SoundEvents.ENTITY_PLAYER_ATTACK_NODAMAGE,.56f,1.26f);
+            integration.highFive(bot);
+        }
+        if(t>=(fiveSide==0 ? HugMotion.END : HighFiveMotion.END)) { completed=true; super.close(); }
     }
     @Override public void close() {
         if(!playing) super.close();
@@ -157,7 +180,7 @@ public final class HugScreen extends Screen {
         client.options.hudHidden=oldHud;
         current=null;
         if(client.options.getPerspective().isFirstPerson()) client.options.setPerspective(oldView);
-        if(client.world!=null && client.world==bot.getWorld() && key.equals(identity()))
+        if(fiveSide==0 && client.world!=null && client.world==bot.getWorld() && key.equals(identity()))
             integration.contact(bot,"pair","hug",completed?"completed":"cancelled");
     }
 
@@ -170,6 +193,13 @@ public final class HugScreen extends Screen {
         if(current!=null) current.capturing=current.drawing && current.bot==entity;
     }
     public static boolean tracking() { return current!=null && current.capturing; }
+    /** Both participants keep their equipped items. Only the renderers see empty hands. */
+    public static boolean hideItems(AbstractClientPlayerEntity entity) {
+        var scene=current;
+        return scene!=null && scene.playing && scene.client.currentScreen==scene
+                && scene.bot.getWorld()==scene.client.world && entity!=null
+                && (entity==scene.bot || entity==scene.client.player);
+    }
     public static boolean hide(AbstractClientPlayerEntity entity) {
         return current!=null && current.bot==entity && current.pose!=null && !current.drawing;
     }
@@ -206,26 +236,36 @@ public final class HugScreen extends Screen {
         var size=rig.size();
         var p=client.player;
         var feet=p.getLerpedPos(delta);
-        pose=HugMotion.sample(t-started,cancel,size,p.getEyeHeight(p.getPose()),
-                initial.subtract(origin).horizontalLength(),style,variant);
+        double eyeHeight=p.getEyeHeight(p.getPose());
+        pose=fiveSide==0 ? HugMotion.sample(t-started,cancel,size,eyeHeight,distance,style,variant)
+                : HighFiveMotion.sample(t-started,cancel,size,eyeHeight,distance,fiveSide,style);
         var right=new Vec3d(-axis.z,0,axis.x);
-        body=feet.add(pose.place(bot.getLerpedPos(delta).subtract(feet),axis,right));
-        yaw=(float)Math.toDegrees(Math.atan2(-axis.x,axis.z))+180+pose.turn();
-        var eye=cam.getPos().add(0,pose.eye(),0);
+        body=bot.getLerpedPos(delta);
+        yaw=(float)Math.toDegrees(Math.atan2(-axis.x,axis.z))+180;
+        var source=cam.getPos();
+        var eye=pose.camera(source,feet,body,axis,right);
+        var hit=client.world.raycast(new RaycastContext(source,eye,RaycastContext.ShapeType.COLLIDER,
+                RaycastContext.FluidHandling.NONE,p));
+        if (hit.getType()!=HitResult.Type.MISS) {
+            // Keep the near plane on the viewer's side even during cancellation.
+            double length=eye.distanceTo(source);
+            eye=source.lerp(eye,Math.clamp((source.distanceTo(hit.getPos())-.12)/Math.max(.001,length),0,1));
+            if (cancel<0) close();
+        }
         var face=body.add(0,size.face()-.055,0);
-        if(cancel<0 && (blocked(eye,face) || blocked(cam.getPos(),eye))) close();
-        // Keep the eye on the player. Follow the first step, then let the partner
-        // move towards the shoulder instead of locking the face to screen centre.
-        double down=Math.clamp((size.face()-size.shoulders())*.29,.075,.135)*pose.lean();
+        if(cancel<0 && blocked(eye,face)) close();
+        double down=Math.clamp((size.face()-size.shoulders())*.49,.14,.205)*pose.lean();
+        if(fiveSide!=0) down+=.08*pose.five().lift();
         if(variant==HugMotion.Variant.WAIST) {
             // Follow the hands as they arrive, then lift the gaze during the squeeze.
             double belt=Math.clamp(size.face()-.7*size.shoulders(),.45,.95);
-            down+=belt*(.54*pose.near()-.12*pose.squeeze());
+            down+=belt*(.32*pose.near()-.105*pose.squeeze());
         }
-        // Keep the stride out of the view direction. Only follow a fraction of the
-        // final lateral shift so the viewer looks over the shoulder, past the cheek.
-        var aim=face.subtract(eye).subtract(right.multiply(pose.side()*pose.weight()-.068*pose.near()))
-                .add(0,-down-pose.stepRise(),0);
+        // Keep part of the face and the near shoulder in view during contact.
+        double cheek=Math.clamp(size.radius()*.62,.12,.215)*pose.near();
+        var aim=face.subtract(eye).subtract(right.multiply(pose.side()*pose.weight()-cheek))
+                .add(0,-down,0);
+        if (fiveSide!=0) aim=aim.add(right.multiply(.135*fiveSide*pose.five().lift()));
         float pan=(float)Math.toDegrees(Math.atan2(-aim.x,aim.z));
         float pitch=(float)Math.toDegrees(Math.atan2(-aim.y,aim.horizontalLength()));
         return new Petting.View(eye,MathHelper.lerpAngleDegrees(pose.track(),cam.getYaw(),pan),
@@ -238,14 +278,17 @@ public final class HugScreen extends Screen {
         var look=dev.byakushiki.client.BotLook.sample(bot,delta);
         float actual=look!=null?look.body():MathHelper.lerpAngleDegrees(delta,bot.prevBodyYaw,bot.bodyYaw);
         mesh.clear();
-        rig.begin(m,pose,relative,axis,last-started<.31);
+        rig.begin(m,pose,relative,axis,last-started<(fiveSide==0 ? .31 : .17));
         var dispatcher=client.getEntityRenderDispatcher();
         m.push();
         drawing=true;
         try {
             m.translate(relative.x,relative.y,relative.z);
             m.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(MathHelper.wrapDegrees(actual-yaw)*pose.weight()));
-            dispatcher.getRenderer(bot).render(bot,bot.getYaw(),delta,m,ctx.consumers(),dispatcher.getLight(bot,delta));
+            // Rotate about the real foot position. Delegate translation and the ground
+            // shadow to the same dispatcher as an ordinary, non-interacting player.
+            m.translate(-relative.x,-relative.y,-relative.z);
+            dispatcher.render(bot,relative.x,relative.y,relative.z,bot.getYaw(),delta,m,ctx.consumers(),dispatcher.getLight(bot,delta));
         } finally { drawing=false; capturing=false; m.pop(); }
         rig.finish();
         int light=WorldRenderer.getLightmapCoordinates(client.world,bot.getBlockPos().up());

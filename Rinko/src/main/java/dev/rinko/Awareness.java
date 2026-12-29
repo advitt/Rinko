@@ -60,6 +60,12 @@ public final class Awareness {
         moments.note(event,cause,loss>=3 || who.getHealth()<=6 || who.getHealth()<=who.getMaxHealth()*.3,now);
     }
 
+    public static void hug(BotPlayerEntity bot,String result) {
+        if (result==null || !result.matches("declined|completed|cancelled")) return;
+        of(bot).moments.note("hug",result,true,bot.getServer().getTicks());
+        Conversation.LOCAL.contact(bot.getUuid(),"pair","hug",result,System.nanoTime());
+    }
+
     public static void interact(MinecraftServer server,UUID playerId,String name,UUID id,String action,
                                 String appearance,String playerAppearance) {
         var player=server.getPlayerManager().getPlayer(playerId);

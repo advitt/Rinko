@@ -22,7 +22,7 @@ function host() {
         const digest=Array.from(new Uint8Array(sha),b=>b.toString(16).padStart(2,'0')).join('');
         return {digest:'sha256:'+(mock.badHash?'0'.repeat(64):digest),size:String(bytes.length),mediaType:'application/octet-stream'};
       }
-      if (method === 'ui.asset-download') { mock.download=args.name; return; }
+      if (method === 'ui.asset-download') { mock.download=args.name; mock.downloadDigest=args.reference.digest; return; }
       if (method === 'ui.asset-download-status') return {status: mock.cancelDownload ? 'idle':'ready'};
       if (method !== 'ui.request-permissions') throw Error(method);
       if (args.httpOrigins?.[0]==='https://api.github.com') {
@@ -49,6 +49,16 @@ function host() {
           if (mock.cache) return reply(mock.cache);
           return reply(mock.disconnected ? {error:'unreachable'} : {ticket:1});
         }
+        if(op.op==='update') {
+          mock.chosenUpdate=mock.updates.find(x=>x.id===op.id);
+          return reply(mock.rejectUpdate?{error:'bad-payload'}:{ticket:10+op.id});
+        }
+        if(op.op==='import') {
+          if (mock.chosenUpdate.kind!=='panel'||op.ticket!==10+mock.chosenUpdate.id) throw Error('wrong update');
+          mock.imports=(mock.imports||0)+1;
+          return reply(mock.noImport?{error:'import-permission'}:{imported:mock.chosenUpdate.digest});
+        }
+        if(op.ticket>=10) return reply({chunk:mock.chosenUpdate.bytes});
         if (op.op==='jar') {
           mock.remoteId=op.id;
           mock.jarAttempts=(mock.jarAttempts||0)+1;
@@ -62,7 +72,7 @@ function host() {
           return 'sha256:'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
         };
         if (mock.empty) return reply({entries:[]});
-        return reply({entries:[
+        return reply({updates:mock.updates,entries:[
           {id:2,version:'0.2.83-hug.16',channel:'dev',size:5,digest:await digestFor(2)},
           {id:1,version:'0.3.0',channel:'main',size:5,digest:await digestFor(1)},
           {id:5,version:'0.2.83-hug.15',channel:'dev',size:5,digest:await digestFor(5)},
@@ -112,12 +122,19 @@ function host() {
         return reply({error:'binding-unavailable'});
       if (arg.chat) { mock.sent.push(arg.chat); return reply({delivered: true}); }
       if (arg.inbox) return reply({messages: []});
+      if (arg.tools?.closeSession) {
+        mock.closed=arg.tools.sessionId;
+        return reply({operations:[{tool:'follow_player',operationId:'unreported',state:'cancelled'}]});
+      }
       if (arg.tools) return reply({tools: [{name:'get_bot_state', enabled:true, description:'State',
         inputSchema: {required:['botId'], properties:{}}}]});
       if (arg.action_approval) { mock.approvals.push(arg.action_approval); return reply({lastAction:null}); }
       if (arg.clear_inbox || arg.clear_actions) {
         if (arg.clear_inbox) mock.queueCleared = true;
-        if (arg.clear_actions) mock.actionsCleared = true;
+        if (arg.clear_actions) {
+          mock.actionsCleared = true;
+          mock.revoked = arg.clear_action_id;
+        }
         return reply({cleared:true});
       }
       if (!mock.online) return reply({error:'unreachable'});
@@ -135,7 +152,7 @@ async function test(page) {
   const files={};
 
   Object.assign(files,{
-    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.24').replaceAll('__SETUP_VERSION__','0.2.83-hug.12')],
+    '/': ['text/html', read('package/web/index.html').replaceAll('__RINKO_VERSION__','0.2.25').replaceAll('__SETUP_VERSION__','0.2.83-hug.12')],
 
     '/panel.css': ['text/css', read('package/web/panel.css')],
     '/main.js': ['text/javascript', js.replace('await connectPanel(', 'await testConnect(') + `
@@ -264,7 +281,10 @@ async function test(page) {
   assert.equal(await page.evaluate(() => mock.sent[0].remember), true);
   assert.equal(await page.evaluate(() => mock.sent[0].actorId), 'Юки');
   assert.equal(await page.evaluate(() => mock.approvals[0].bot), 'yuki');
+  assert.equal(await page.evaluate(() => mock.approvals[0].id === mock.sent[0].sessionId), true);
   await click('toggle');
+  assert.equal(await page.evaluate(()=>mock.closed===mock.sent[0].sessionId && mock.revoked===mock.closed),true);
+  assert.ok((await label('operations')).includes(require('./locales/ru.json').cancelled));
   assert.equal(await page.isChecked('#remember'), true);
   await page.click('#settings summary');
   await page.uncheck('#remember');
@@ -482,6 +502,59 @@ async function test(page) {
   await page.click('#check-releases');
   await page.waitForFunction(()=>!document.querySelector('#open-installer').disabled);
   assert.equal(await value('release'),'0.2.83-hug.16');
+  // Installer releases and the RTW package are independent of Minecraft JARs.
+  await page.evaluate(async()=>{
+    mock.updates=[];
+    for (const [id,kind,bytes] of [[20,'panel','504b030445'],[21,'windows','4d5a555044'],[22,'linux','504b030455']]) {
+      const data=Uint8Array.from(bytes.match(/../g),x=>parseInt(x,16));
+      const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
+      mock.updates.push({id,kind,version:'0.2.26',size:data.length,bytes,
+        digest:'sha256:'+Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('')});
+    }
+    mock.empty=mock.limited=mock.disconnected=false;
+    mock.cache=null;
+    mock.noImport=true;
+  });
+  await page.click('#updates summary');
+  await page.click('#check-updates');
+  await page.waitForSelector('#import-update:enabled');
+  assert.match(await label('update-badge'),/0\.2\.25 → 0\.2\.26/);
+  assert.equal(await page.evaluate(()=>mock.imports),undefined);
+  await page.evaluate(()=>{mock.rejectUpdate=true;});
+  await page.click('#save-update');
+  await page.waitForSelector('#save-update:enabled');
+  assert.equal(await label('update-result'),catalog('ru').updateFailed);
+  await page.evaluate(()=>{mock.rejectUpdate=false;});
+  await page.click('#import-update');
+  await page.waitForSelector('#import-update:enabled');
+  assert.equal(await label('update-result'),catalog('ru').importPermission);
+  await page.evaluate(()=>{mock.noImport=false;});
+  await page.click('#import-update');
+  await page.waitForSelector('#import-update',{state:'hidden'});
+  assert.match(await label('update-result'),/0\.2\.26/);
+  assert.equal(await page.evaluate(()=>mock.imports),2);
+  await page.click('#save-update');
+  await page.waitForSelector('#save-update:enabled');
+  assert.equal(await page.evaluate(()=>mock.download),'Rinko-0.2.26.rtw');
+  for (const platform of ['windows','linux']) {
+    await page.selectOption('#installer-os',platform);
+    await page.click('#save-installer');
+    await page.waitForSelector('#save-installer:enabled');
+    assert.equal(await page.evaluate(()=>mock.chosenUpdate.kind),platform);
+    assert.equal(await page.evaluate(()=>mock.downloadDigest===mock.chosenUpdate.digest),true);
+  }
+  await page.evaluate(()=>{mock.rejectUpdate=true;});
+  await page.click('#save-installer');
+  await page.waitForSelector('#save-installer:enabled');
+  assert.equal(await page.evaluate(()=>mock.downloadDigest),
+    'sha256:'+require('node:crypto').createHash('sha256').update('PKinstaller').digest('hex'));
+  assert.ok((await label('download-notice')).includes(catalog('ru').embeddedFallback));
+  await page.click('#save-update');
+  await page.waitForSelector('#save-update:enabled');
+  // A verified file already in the asset store can be saved while offline.
+  assert.equal(await label('update-result'),catalog('ru').savedUpdate);
+  await page.evaluate(()=>{mock.updates=[];mock.rejectUpdate=false;});
+  await page.click('#updates summary');
   const beforeLimit = await page.evaluate(()=>{
     mock.cache={entries:[{id:0,channel:'dev',version:'0.2.83-hug.12',size:1880544,digest:'sha256:'+'a'.repeat(64)}],
       warning:'release-limit',retryAt:Date.now()+60000};

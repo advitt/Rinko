@@ -14,7 +14,7 @@ final class AvatarMixer {
     private final Map<String,Channel> channels=new HashMap<>();
     private String emotion="";
     private boolean using,swing,offhand,left;
-    private float last=Float.NaN, happy,fear,angry;
+    private float last=Float.NaN;
 
     void inputs(String emotion,boolean using,boolean swing,boolean offhand,boolean left) {
         this.emotion=emotion==null ? "" : emotion.toLowerCase(Locale.ROOT);
@@ -30,9 +30,31 @@ final class AvatarMixer {
         return value+Math.clamp(target-value,-step,step);
     }
 
-    private static String first(Map<String,PoseTrack> clips,String... options) {
-        for (String key:options) if (!key.isEmpty() && clips.containsKey(key)) return clips.get(key).name();
-        return "";
+    // Multiple packs start every numbered idle in Lua. Prefer a playing track, then the
+    // first enabled alternative in the model's stable, case-insensitive order.
+    private static String clip(Map<String,PoseTrack> clips,FiguraLua.Frame frame,String key) {
+        var direct=clips.get(key);
+        Clip kind=switch (key) {
+            case "idle" -> Clip.IDLE;
+            case "walk" -> Clip.WALK;
+            case "run" -> Clip.RUN;
+            case "jump" -> Clip.JUMP;
+            case "sleep" -> Clip.SLEEP;
+            case "sit" -> Clip.SIT;
+            case "crouch" -> Clip.CROUCH;
+            case "swim" -> Clip.SWIM;
+            default -> null;
+        };
+        if (kind==null) return direct==null ? "" : direct.name();
+        String fallback="";
+        for (var track:clips.values()) {
+            if (track.clip()!=kind) continue;
+            var control=frame.animations.get(frame.model+"."+track.name());
+            if (control!=null && control.playing!=null) {
+                if (control.playing) return track.name();
+            } else if (fallback.isEmpty() || track==direct) fallback=track.name();
+        }
+        return fallback;
     }
 
     void mix(AvatarState state,FiguraLua.Frame frame,AvatarRenderer.Motion motion) {
@@ -41,62 +63,52 @@ final class AvatarMixer {
         last=time;
         if (reset) { channels.clear(); dt=1; }
         var clips=state.clips;
-        String speech=state.idle.reaction.speaking(time) ? first(clips,"talk","speak","talking") : "";
-        String face=switch (emotion) {
-            case "happy" -> first(clips,"happy","smile","joy");
-            case "angry" -> first(clips,"angry","anger");
-            case "fear" -> first(clips,"fear","scared");
-            case "talk" -> first(clips,"talk","speak","talking");
-            default -> first(clips,emotion);
-        };
-        String action=using ? first(clips,offhand ? "use_offhand" : "use_mainhand","use_item","use") :
-                swing ? first(clips,"swing_hand","swing") : "";
+        float walk=Math.clamp(motion.walk(),0,1);
+        var plan=AnimationPlan.select(key->clip(clips,frame,key),motion.posture(),walk,motion.sprint(),
+                emotion,state.customPose,state.idle.speaking(time),frame.playback!=null || frame.outgoing!=null,
+                motion.hurt(),using,offhand,swing);
+        boolean shift=state.idle.posture(time,motion.posture(),plan);
         frame.leftBusy=(using || swing) && left;
         frame.rightBusy=(using || swing) && !left;
-        happy=approach(happy,emotion.equals("happy") ? 1 : 0,dt,.25f);
-        fear=approach(fear,emotion.equals("fear") ? 1 : 0,dt,.2f);
-        angry=approach(angry,emotion.equals("angry") ? 1 : 0,dt,.2f);
+        var style=state.idle.style;
+        float happy=plan.expressive() ? style.strength("happy",emotion) : 0;
+        float fear=plan.expressive() ? style.strength("fear",emotion) : 0;
+        float angry=plan.expressive() ? style.strength("angry",emotion) : 0;
         frame.nod=happy*3-angry*4+fear*4;
         frame.tilt=happy*4-fear*3;
         frame.earDrop=12*fear+6*angry-4*happy;
 
-        float walk=Math.max(0,motion.walk());
         String blocked=motion.sitting() ? "сидит" : motion.airborne() || motion.walk()<0 ? "нет опоры" :
                 !motion.pose().equals("STANDING") ? motion.pose() :
                 using || swing ? "действие рукой" : frame.heldArm!=null || frame.interaction!=InteractionPose.NONE ?
                 "взаимодействие" : frame.playback!=null || frame.outgoing!=null ? "ручной клип" : null;
         boolean authored=false;
-        boolean run=motion.sprint() && clips.values().stream().anyMatch(t->t.clip()==Clip.RUN);
+        float baseWeight=0;
         for (var track:clips.values()) {
             String name=track.name();
             var control=frame.animations.get(frame.model+"."+name);
-            float target=switch (track.clip()) {
-                case BLINK -> 1;
-                case SIT -> motion.sitting() ? 1 : 0;
-                case CROUCH -> motion.pose().equals("CROUCHING") ? 1 : 0;
-                case SWIM -> motion.pose().equals("SWIMMING") ? 1 : 0;
-                case SLEEP -> motion.pose().equals("SLEEPING") ? 1 : 0;
-                case JUMP -> motion.airborne() ? 1 : 0;
-                case IDLE -> motion.walk()<0 ? 0 : 1-walk;
-                case RUN -> run ? walk : 0;
-                case WALK -> run ? 0 : walk;
-                default -> 0;
-            };
             boolean scripted=control!=null && control.playing!=null;
-            if (scripted) target=control.playing ? 1 : 0;
-            boolean requested=name.equals(action) || name.equals(face) || name.equals(speech);
-            if (requested) target=1;
+            boolean face=name.equals(plan.face());
+            boolean requested=name.equals(plan.action()) || face || name.equals(plan.speech());
+            float target=name.equals(plan.base()) || track.clip()==Clip.BLINK ? 1 : 0;
+            if (scripted && (!control.playing || track.clip()==Clip.CUSTOM || track.clip()==Clip.BLINK))
+                target=control.playing ? 1 : 0;
+            if (requested) target=face ? state.idle.strength(emotion) : 1;
             var channel=channels.computeIfAbsent(name,k->new Channel());
             if (!channel.active && target>0 && channel.weight==0) channel.start=time;
             channel.active=target>0;
             float blend=control==null ? .16f : target>channel.weight ? control.blendIn : control.blendOut;
-            channel.weight=reset ? target : approach(channel.weight,target,dt,blend);
+            if (shift && !requested && track.clip()!=Clip.BLINK
+                    && (track.clip()!=Clip.CUSTOM || name.equals("sneaking")))
+                blend=Math.min(blend,IdleMotion.SHIFT_BLEND);
+            channel.weight=reset || face ? target : approach(channel.weight,target,dt,blend);
             if (channel.weight>0 && track.clip()==Clip.IDLE) authored=true;
             if (scripted && channel.active && track.clip()==Clip.CUSTOM) blocked="Lua — "+name;
             var manual=frame.playback!=null && frame.playback.name().equals(name) ? frame.playback :
                     frame.outgoing!=null && frame.outgoing.name().equals(name) ? frame.outgoing : null;
             if (manual!=null) {
                 frame.layers.put(name,new Layer(manual.weight(),manual.elapsed(),true,true));
+                if (track.clip()!=Clip.CUSTOM && track.clip()!=Clip.BLINK) baseWeight+=manual.weight();
             } else if (channel.weight>0) {
                 boolean local=scripted || requested || track.clip()==Clip.CUSTOM;
                 float seconds=(local ? time-channel.start : time)*(control==null ? 1 : control.speed);
@@ -110,12 +122,31 @@ final class AvatarMixer {
                     if (seconds<0) continue;
                 }
                 frame.layers.put(name,new Layer(channel.weight,seconds,local,track.clip()!=Clip.IDLE && track.clip()!=Clip.BLINK));
+                if (track.clip()!=Clip.CUSTOM && track.clip()!=Clip.BLINK) baseWeight+=channel.weight;
             }
         }
-        boolean carrying=!frame.equipment.main().id().equals("minecraft:air")
-                || !frame.equipment.off().id().equals("minecraft:air");
-        float target=blocked==null ? 1-Math.max(0,walk-.12f)/.88f : 0;
+        // Different Lua fade durations must not double the displacement on shared bones.
+        if (baseWeight>1) {
+            float total=baseWeight;
+            frame.layers.replaceAll((name,layer)->{
+                Clip kind=clips.get(name).clip();
+                if (kind==Clip.CUSTOM || kind==Clip.BLINK) return layer;
+                return new Layer(layer.weight()/total,layer.seconds(),layer.respectLoop(),layer.override());
+            });
+        }
+        var equipment=frame.equipment;
+        boolean main=equipment.main().id().equals("minecraft:air");
+        boolean off=equipment.off().id().equals("minecraft:air");
+        var hands=new IdleClips.Hands(equipment.leftHanded()?main:off,equipment.leftHanded()?off:main);
+        if ((plan.standing() || motion.posture().equals("CROUCHING")) && !plan.manual()) {
+            frame.leftBusy|=!hands.leftFree();
+            frame.rightBusy|=!hands.rightFree();
+        }
+        boolean free=plan.free(blocked!=null);
+        float target=free ? plan.restWeight(walk) : 0;
         if (blocked==null && !emotion.isEmpty() && !emotion.equals("neutral")) blocked="эмоция — "+emotion;
-        frame.idle=state.idle.sample(time,target,authored,blocked,carrying);
+        boolean authoredWalk=walk>.12f && !plan.base().isEmpty();
+        if (free && !authoredWalk) frame.stride=state.idle.stride;
+        frame.idle=state.idle.sample(time,target,authored || authoredWalk,blocked,hands,free);
     }
 }

@@ -97,6 +97,13 @@ summary { list-style:none; color:var(--text); font-size:.94rem; font-weight:550;
 summary::-webkit-details-marker { display:none; }
 summary::after { content:''; width:7px; height:7px; border:solid var(--muted); border-width:0 1.6px 1.6px 0; transform:rotate(45deg); margin:-4px 6px 0; }
 details[open]>summary::after { transform:rotate(225deg); margin-top:4px; }
+#updates { border-top:1px solid var(--border); padding-top:12px; margin-top:16px; }
+#updates summary { gap:8px; }
+#update-badge { margin-left:auto; font-variant-numeric:tabular-nums; }
+#updates[data-new] #update-badge { color:var(--accent); font-weight:700; }
+#updates p { margin:10px 0 0; line-height:1.45; overflow-wrap:anywhere; }
+.update-buttons { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+.update-buttons button { min-height:36px; padding:7px 12px; font-size:.9rem; }
 #settings { border-top:1px solid var(--border); padding-top:12px; margin-top:15px; }
 details .fields { margin-top:12px; }
 .check { display:flex; align-items:flex-start; gap:10px; }

@@ -13,6 +13,7 @@ public class AvatarPhysicsTest {
     private static FiguraLua.Frame frame(AvatarState state,float time) {
         var frame=state.rig.lua().frame("STANDING",Map.of(),time);
         state.apply(frame);
+        state.applyPhysics(frame,null);
         return frame;
     }
 

@@ -10,10 +10,9 @@ import net.minecraft.client.network.AbstractClientPlayerEntity;
 /** Client-only gestures. Never replace or cancel a Byakushiki task. */
 public record InteractionPose(float arm,String emotion,PetMotion pet) {
     public static final InteractionPose NONE=new InteractionPose(0,"",null);
-    private static AbstractClientPlayerEntity hand, gesture;
+    private static AbstractClientPlayerEntity hand;
     private static BotCompanion.Grip grip;
     private static long request;
-    private static long start;
 
     public static boolean holding(AbstractClientPlayerEntity bot) { return hand==bot && grip!=null && grip.active(); }
 
@@ -63,30 +62,19 @@ public record InteractionPose(float arm,String emotion,PetMotion pet) {
         HandLink.end(false);
     }
 
-    static void reset() { release(); HandLink.end(true); gesture=null; }
+    static void reset() { release(); HandLink.end(true); }
 
     static void tick(MinecraftClient mc) {
         if (hand!=null && (!grip.active() || mc.player==null || hand.getWorld()!=mc.world
                 || !BotInteractions.inReach(mc.player,hand))) release();
-        if (gesture!=null && (gesture.isRemoved() || System.nanoTime()-start>1_300_000_000L)) gesture=null;
     }
-    static void highFive(AbstractClientPlayerEntity bot) {
-        gesture=bot; start=System.nanoTime();
-    }
+
     public static InteractionPose get(AbstractClientPlayerEntity bot) {
-        var faceCue=HugScreen.expression(bot);
-        if(!faceCue.isEmpty()) return new InteractionPose(0,faceCue,null);
-        float arm=0;
+        if (HugScreen.hideItems(bot)) return new InteractionPose(0,HugScreen.expression(bot),null);
         var pet=Petting.forBot(bot);
         if (pet!=null) {
             String face=pet.rejected?"angry":pet.irritation>.32f?"fear":pet.comfort>.22f?"happy":"";
-            return new InteractionPose(arm,face,pet);
-        }
-        if (gesture==bot) {
-            double t=(System.nanoTime()-start)/1e9;
-            float amount=(float)Math.clamp(Math.min(t*5,(1.2-t)*3),0,1);
-            arm+=amount*(132-arm);
-            return new InteractionPose(arm,"happy",null);
+            return new InteractionPose(0,face,pet);
         }
         return hand==bot?new InteractionPose(0,"happy",null):NONE;
     }

@@ -8,6 +8,7 @@ final class AvatarState {
     net.minecraft.util.Arm heldArm;
     final Map<Rig.Bone,org.joml.Vector3f> palms=new IdentityHashMap<>();
     InteractionPose interaction=InteractionPose.NONE;
+    String customPose="";
     final Rig rig;
     FiguraLua.Equipment equipment=FiguraLua.Equipment.NONE;
     final AvatarMixer mixer=new AvatarMixer();
@@ -74,8 +75,13 @@ final class AvatarState {
     }
 
     void advance(AvatarPhysics.Input input) {
-        idle.turning(input.time(),input.bodyYaw(),input.headYaw());
         if (enabled) physics.advance(input);
+    }
+
+    void applyPhysics(FiguraLua.Frame frame,AvatarPhysics.Input input) {
+        if (!enabled) return;
+        if (input!=null) advance(input.following(frame));
+        physics.apply(frame);
     }
 
     boolean play(String name,double now) {
@@ -98,7 +104,6 @@ final class AvatarState {
     }
 
     void apply(FiguraLua.Frame frame) {
-        if (enabled) physics.apply(frame);
         for (var entry:frame.animations.entrySet()) {
             var control=entry.getValue();
             if (Boolean.TRUE.equals(control.playing)) {

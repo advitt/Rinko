@@ -48,6 +48,7 @@ struct State {
 }
 
 struct CachedInbox {
+    session: Option<String>,
     conversation: String,
     payload: Vec<u8>,
     expires: u64,
@@ -98,9 +99,11 @@ struct Check {
     inbox_binding: Option<InboxBinding>,
     #[serde(default)]
     clear_inbox: bool,
+    clear_inbox_id: Option<String>,
     action_approval: Option<actions::Approval>,
     #[serde(default)]
     clear_actions: bool,
+    clear_action_id: Option<String>,
     #[serde(default)]
     active_chat: bool,
     #[serde(default)]
@@ -128,6 +131,7 @@ struct InboxBinding {
     conversation: String,
     head: String,
     session: Option<String>,
+    gesture: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -162,6 +166,12 @@ struct Gesture {
     bot_id: String,
     conversation_id: String,
     kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    zone: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    contact_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -408,14 +418,18 @@ impl State {
         if check.action_approval.is_some() || check.clear_actions {
             reply(
                 query,
-                self.actions.update(check.port, check.action_approval),
+                self.actions.update(check.port, check.action_approval, check.clear_action_id.as_deref()),
             );
             return Ok(());
         }
         if check.clear_inbox {
-            self.inbox = None;
+            if self.inbox.as_ref().is_some_and(|inbox| inbox.session == check.clear_inbox_id) {
+                self.inbox = None;
+            }
             for probe in &mut self.pending {
-                probe.inbox_binding = None;
+                if probe.inbox_binding.as_ref().is_some_and(|b| b.session == check.clear_inbox_id) {
+                    probe.inbox_binding = None;
+                }
             }
             reply(query, Ok(serde_json::json!({"cleared": true})));
             return Ok(());
@@ -425,6 +439,7 @@ impl State {
         }
         if check.inbox_binding.as_ref().is_some_and(|binding| {
             check.inbox.is_none() || binding.conversation.len() != 36 || binding.head.len() > 36
+                || binding.gesture.as_ref().is_some_and(|id| id.len() != 36)
                 || binding.session.as_ref().is_some_and(|id| id.len() != 36)
         }) {
             return Err("invalid-inbox-binding");
@@ -453,6 +468,7 @@ impl State {
                 serde_json::json!({
                     "player": player,
                     "sessionId": check.inbox_binding.as_ref().and_then(|b| b.session.as_ref()),
+                    "gestureAck": check.inbox_binding.as_ref().and_then(|b| b.gesture.as_ref()),
                     "ack": check.inbox_binding.as_ref().map(|b| &b.head).filter(|s| !s.is_empty())
                 })
                     .to_string()
@@ -536,6 +552,7 @@ impl Probe {
                     .position(|item| item["id"].as_str() == Some(&binding.head))
                     .map_or(0, |position| position + 1);
                 Some(CachedInbox {
+                    session: binding.session,
                     conversation: binding.conversation,
                     payload: serde_json::to_vec(
                         &serde_json::json!({ "messages": &messages[after..] }),
@@ -630,6 +647,24 @@ fn reply(query: u64, result: Result<serde_json::Value, &'static str>) {
         Err(error) => serde_json::json!({ "error": error }),
     };
     let _ = transport::reply_query(query, Some(value.to_string().as_bytes()));
+}
+
+#[cfg(all(test, feature = "dev"))]
+#[test]
+fn inbox_preserves_hug_results_and_plain_petting() {
+    for result in ["completed", "cancelled", "declined"] {
+        let payload = serde_json::json!({"messages":[], "gesture":{
+            "id":"event", "botId":"bot", "conversationId":"chat", "kind":"contact",
+            "zone":"pair", "type":"hug", "result":result
+        }});
+        let inbox: Inbox = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(serde_json::to_value(inbox).unwrap(), payload);
+    }
+    let payload = serde_json::json!({"messages":[], "gesture":{
+        "id":"event", "botId":"bot", "conversationId":"chat", "kind":"petted"
+    }});
+    let inbox: Inbox = serde_json::from_value(payload.clone()).unwrap();
+    assert_eq!(serde_json::to_value(inbox).unwrap(), payload);
 }
 
 export!(Bridge);

@@ -11,7 +11,7 @@ type Tool = {
 };
 type Operation = { operationId: string; state: keyof typeof states; reason?: string; transferred?: number; dropped?: number };
 type Action = { name: string; operationId?: string; response?: { result?: unknown; error?: string }; error?: string };
-type Target = ChatLink & { botId: string };
+type Target = ChatLink & { botId: string; sessionId: string };
 type Session = { target: Target; approval: object; last: string; update?: Promise<void>; closing?: boolean; timer?: ReturnType<typeof setTimeout> };
 
 const states = { running: msg('running'), completed: msg('completed'), cancelled: msg('cancelled'), failed: msg('failed'), unknown: msg('unknown') };
@@ -42,9 +42,9 @@ export function createActions(client: Client, reportError: (error: string) => vo
   const operations = new Map<string, { name: string; value: Operation }>();
   let session: Session | null = null;
 
-  async function toolRequest<T>(port: number, name?: string, args: Record<string, unknown> = {}) {
+  async function toolRequest<T>(target: Target, name?: string, args: Record<string, unknown> = {}) {
     const response = await minecraftRequest<{ tools?: Tool[]; result?: T; error?: string }>(client, {
-      port, tools: name ? { name, arguments: args } : {},
+      port:target.port, tools: name ? { sessionId:target.sessionId, name, arguments: args } : {},
     });
     if (response.error) throw new Error(resolve(errors[response.error] ?? response.error));
     return response;
@@ -80,7 +80,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
         cancel.addEventListener('click', async () => {
           cancel.disabled = true;
           try {
-            const response = await toolRequest<Operation>(target.port, 'cancel_task', { operationId: value.operationId });
+            const response = await toolRequest<Operation>(target, 'cancel_task', { operationId: value.operationId });
             if (response.result) remember(name, response.result);
             render();
           } catch (error) {
@@ -122,18 +122,19 @@ export function createActions(client: Client, reportError: (error: string) => vo
 
   async function poll(current: Session) {
     try {
-      if (!current.closing) await publish(current);
+      if (current.closing) return;
+      await publish(current);
       for (const { name, value } of [...operations.values()]) {
-        if (session !== current) return;
+        if (session !== current || current.closing) return;
         if (!['running', 'unknown'].includes(value.state)) continue;
-        const response = await toolRequest<Operation>(current.target.port, 'task_status', { operationId: value.operationId });
+        const response = await toolRequest<Operation>(current.target, 'task_status', { operationId: value.operationId });
         if (response.result && operations.get(value.operationId)?.value === value) remember(name, response.result);
       }
       if (session === current) reportPoll('');
     } catch (error) {
       if (session === current) reportPoll(message(error));
     } finally {
-      if (session === current && (!current.closing || current.timer!==undefined)) {
+      if (session === current && !current.closing) {
         render();
         current.timer = setTimeout(() => void poll(current), 2500);
       }
@@ -143,12 +144,12 @@ export function createActions(client: Client, reportError: (error: string) => vo
   return {
     async start(target: Target) {
       operations.clear();
-      const response = await toolRequest(target.port);
+      const response = await toolRequest(target);
       const tools = response.tools?.filter(tool => tool.enabled && tool.inputSchema.required.includes('botId'));
       if (!tools?.length) throw new Error(t('noTools'));
       const current: Session = {
         target, last: '',
-        approval: { id: crypto.randomUUID(), conversation: target.conversation, player: target.player,
+        approval: { id: target.sessionId, conversation: target.conversation, player: target.player,
           bot: target.botId, tools: tools.map(modelTool), actorId: target.actorId },
       };
       session = current;
@@ -158,6 +159,7 @@ export function createActions(client: Client, reportError: (error: string) => vo
         session = null;
         throw error;
       }
+      if (current.closing || session!==current) return;
       const active: Session = current;
       active.timer = setTimeout(() => void poll(active), 2500);
       render();
@@ -169,19 +171,18 @@ export function createActions(client: Client, reportError: (error: string) => vo
       clearTimeout(current.timer);
       current.timer=undefined;
       await current.update?.catch(() => {});
-      const clear=minecraftRequest<{error?:string}>(client,{port:current.target.port,clear_actions:true}).then(reply=>{
-        if (reply.error) throw new Error(reply.error);
+      const {port,sessionId} = current.target;
+      // Stop at the owner even when the first status poll has not run yet.
+      const clear = minecraftRequest<{error?:string}>(client,{port,clear_actions:true,clear_action_id:sessionId});
+      const close = minecraftRequest<{error?:string;operations?:(Operation & {tool:string})[]}>(client,{
+        port,tools:{sessionId,closeSession:true},
       });
-      const results=await Promise.allSettled([clear,...[...operations.values()].map(async ({ name, value }) => {
-        if (!['running', 'unknown'].includes(value.state)) return;
-        const response = await toolRequest<Operation>(current.target.port, 'cancel_task', { operationId: value.operationId });
-        if (!operation(response.result)) throw new Error(t('taskUnknown'));
-        remember(name,response.result);
-      })]);
-      render();
-      if (results.some(r=>r.status==='rejected') || [...operations.values()].some(o=>['running','unknown'].includes(o.value.state))) {
-        current.timer=setTimeout(()=>void poll(current),2500);
-        throw new Error(t('stopError'));
+      const [grant, jobs] = await Promise.all([clear,close]);
+      if (grant.error || jobs.error && jobs.error!=='stale-session') throw new Error(t('stopError'));
+      if (!jobs.error) {
+        if (!Array.isArray(jobs.operations) || jobs.operations.some(job=>!operation(job) ||
+            ['running','unknown'].includes(job.state))) throw new Error(t('stopError'));
+        for (const job of jobs.operations) remember(job.tool,job);
       }
       session=null;
       render();

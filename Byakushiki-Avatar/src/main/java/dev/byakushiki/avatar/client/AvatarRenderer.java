@@ -14,7 +14,13 @@ final class AvatarRenderer {
     private static final int[][] CORNERS = {{3,2,0,1},{7,3,1,5},{6,7,5,4},{2,6,4,0},{2,3,7,6},{4,5,1,0}};
     private static final int[][] NORMAL = {{0,0,-1},{1,0,0},{0,0,1},{-1,0,0},{0,1,0},{0,-1,0}};
     private static final float RAD = (float)Math.PI / 180;
-    record Motion(float seconds, float walk, boolean sprint, float gazeX, float gazeY, String pose, boolean sitting, boolean airborne) {}
+    record Motion(float seconds, float walk, boolean sprint, float gazeX, float gazeY, String pose, boolean sitting, boolean airborne,
+                  String posture,boolean hurt) {
+        Motion(float seconds,float walk,boolean sprint,float gazeX,float gazeY,String pose,boolean sitting,boolean airborne) {
+            this(seconds,walk,sprint,gazeX,gazeY,pose,sitting,airborne,
+                    sitting ? "SITTING" : airborne ? "AIRBORNE" : pose,false);
+        }
+    }
 
     private static Rig.Point degrees(ModelPart p) {
         return new Rig.Point(-p.pitch/RAD,-p.yaw/RAD,p.roll/RAD);
@@ -33,19 +39,33 @@ final class AvatarRenderer {
     }
 
     static void render(Rig rig, List<Identifier> textures, BipedEntityModel<?> pose, MatrixStack matrices,
-                       VertexConsumerProvider buffers, int light, int overlay, int color, Motion motion,AvatarState state) {
+                       VertexConsumerProvider buffers, int light, int overlay, int color, Motion motion,AvatarState state,AvatarPhysics.Input movement) {
         renderGeometry(rig,pose,matrices,(i,emissive)->buffers.getBuffer(
                 emissive ? RenderLayer.getEntityTranslucentEmissive(textures.get(i)) :
                         RenderLayer.getEntityCutoutNoCull(textures.get(i))),
-                light,overlay,color,motion,state);
+                light,overlay,color,motion,state,movement);
     }
 
     interface Buffers { VertexConsumer get(int texture,boolean emissive); }
 
     static void renderGeometry(Rig rig,BipedEntityModel<?> pose,MatrixStack matrices,
                                Buffers buffers,int light,int overlay,int color,Motion motion,AvatarState state) {
+        renderGeometry(rig,pose,matrices,buffers,light,overlay,color,motion,state,null);
+    }
+
+    static void renderGeometry(Rig rig,BipedEntityModel<?> pose,MatrixStack matrices,
+                               Buffers buffers,int light,int overlay,int color,Motion motion,AvatarState state,
+                               AvatarPhysics.Input movement) {
         matrices.push();
+        float torso=pose.body.pitch,left=pose.leftArm.pitch,right=pose.rightArm.pitch;
         try {
+            // BipedEntityModel adds an instant bend before rendering. The custom
+            // rig owns this motion, including both transitions and any authored clip.
+            if (pose.sneaking) {
+                pose.body.pitch=0;
+                pose.leftArm.pitch-=.4f;
+                pose.rightArm.pitch-=.4f;
+            }
             matrices.translate(0,1.5,0);
             matrices.scale(-1f/16,-1f/16,1f/16);
             var lua = rig.lua();
@@ -56,7 +76,9 @@ final class AvatarRenderer {
             frame.heldArm=state.heldArm;
             frame.palms=state.palms;
             state.apply(frame);
+            if (movement!=null) state.idle.turning(movement.time(),movement.bodyYaw(),movement.headYaw());
             state.mixer.mix(state,frame,motion);
+            state.applyPhysics(frame,movement);
             state.hands.clear();
             frame.hands=state.hands;
             int used=state.used;
@@ -72,6 +94,9 @@ final class AvatarRenderer {
                 }
             }
         } finally {
+            pose.body.pitch=torso;
+            pose.leftArm.pitch=left;
+            pose.rightArm.pitch=right;
             matrices.pop();
         }
     }
@@ -190,6 +215,10 @@ final class AvatarRenderer {
             frame.poses.put(bone,mix);
         }
         float vanilla=bit>=4 ? 1-mix.override : 1;
+        // Some Lua packs adjust vanilla leg pitch on the same bone. Keep the
+        // correction proportional to the leg swing, just like a clip crossfade.
+        if (frame.stride!=null && (bit==16 || bit==32) && (inherited & bit)==0)
+            vanilla*=frame.stride.legScale(part.pitch);
         if (mix.hidden()) { m.pop(); return; }
         if (mix.position!=null) m.translate(mix.position.x(),mix.position.y(),mix.position.z());
         if (bit==2 && (inherited & bit)==0 && (frame.nod!=0 || frame.tilt!=0))

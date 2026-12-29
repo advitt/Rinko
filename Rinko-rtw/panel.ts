@@ -91,6 +91,9 @@ async function startPanel() {
   const sync = await createChatSync(client, error => {
     report('chat',error);
     skip.hidden=!sync.blocked;
+  }, () => {
+    // The old server has revoked this session. Stop renewing its actions as well.
+    void stop().then(()=>{ if (!stoppingFailed) report('connection',msg('staleSession')); });
   });
   skip.onclick=async()=>{
     if(busy)return;
@@ -359,7 +362,7 @@ async function startPanel() {
         replaceChat:replacement ? savedBot?.boundConversation : undefined,
         reactions: !!actorId && reactions.checked};
       const chat = await sync.start(link);
-      if (!RINTAWA_DEV || actorId) await actions.start(link);
+      if (!RINTAWA_DEV || actorId) await actions.start({...link,sessionId:chat.sessionId});
       running = true;
       state(msg('connected'), 'online');
       const info: [Label, Label][] = [[msg('chat'), chat.title], [msg('bot'), bot.name], [msg('player'), link.player]];
